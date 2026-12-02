@@ -5,8 +5,37 @@
 [![OBS Studio](https://img.shields.io/badge/OBS_Studio-302E31?logo=obsstudio&logoColor=white)](https://obsproject.com/)
 
 OBS control, layout synchronization, and capture-feed processing for Cynthia.
-CyCapture is required. Install a Cynthia build with plugin support, then
-configure both repositories in `plugins.toml`:
+CyCapture is required.
+
+## Installation
+
+Install OBS Studio, FFmpeg, and the optional headless display:
+
+```bash
+# Debian / Ubuntu
+sudo apt install obs-studio ffmpeg xvfb
+
+# Arch Linux
+sudo pacman -S obs-studio obs-studio-plugin-browser ffmpeg xorg-server-xvfb
+```
+
+OBS 28 or newer includes obs-websocket. Overlay panes require OBS Browser
+Source; see the [OBS Linux guide](https://obsproject.com/kb/linux-installation)
+if it is missing. The capture feed needs an NVIDIA GPU and driver and FFmpeg
+with `h264_nvenc`. See [CyCapture](https://github.com/serenagrace/cycapture)
+for its capture-device dependencies.
+
+For the optional NVIDIA headless Xorg display, also install:
+
+```bash
+# Debian / Ubuntu
+sudo apt install xserver-xorg-core
+
+# Arch Linux
+sudo pacman -S xorg-server
+```
+
+Install Cynthia with Python 3.11 and configure both plugins in `plugins.toml`:
 
 ```toml
 [[plugins]]
@@ -41,12 +70,5 @@ Before removing this plugin from `plugins.toml`, stop or reconfigure any service
 using its launcher. On the next startup, Cynthia removes unchanged managed
 copies, but preserves edited files, installed systemd units, OBS profiles, and
 the Python package.
-
-Python 3.11, FFmpeg and OBS Studio with its WebSocket server are required.
-Python dependencies are declared in `pyproject.toml`. For development, install
-`.[dev]`, run `pre-commit install`, and run `python -m pytest`.
-
-To bump the package version, run `python bin/bump_version.py patch` (or
-`minor`, `major`, or an explicit `X.Y.Z`); add `--dry-run` to preview it.
 
 Licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
