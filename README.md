@@ -1,5 +1,8 @@
 # Cynthia OBS
 
+[![Cynthia](https://img.shields.io/github/v/release/serenagrace/cynthia?label=Cynthia)](https://github.com/serenagrace/cynthia)
+[![Tests](https://github.com/serenagrace/cynthia-obs/actions/workflows/tests.yml/badge.svg)](https://github.com/serenagrace/cynthia-obs/actions/workflows/tests.yml)
+
 OBS control, layout synchronization, and capture-feed processing for Cynthia.
 CyCapture is required. Install a Cynthia build with plugin support, then
 configure both repositories in `plugins.toml`:
