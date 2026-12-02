@@ -7,7 +7,7 @@ factory must configure finite connection/request timeouts; terminate_obs must
 stop only the supervised OBS unit. Reports contain codes, never exception text.
 Unsafe reports distinguish ``obs_unavailable`` from ``unsafe_configuration``,
 ``unsafe_state``, ``obs_control_error``, ``obs_request_error``,
-``obs_mutation_uncertain``, ``stop_uncertain``, and ``guardian_error``.
+``obs_mutation_uncertain``, ``stop_uncertain``, and ``rowan_error``.
 An unavailable websocket alone does not establish a host failure; escalation
 requires independent service evidence.
 
@@ -19,7 +19,7 @@ desired mute states also persist in ``stream_audio_review``.
 
 OBS does not expose atomic compare-and-set or an actor on events. Matching
 expected events enables best-effort restoration, but an indistinguishable owner
-race may be mistaken for a guardian change. Gaps and detectable ambiguities
+race may be mistaken for a Rowan change. Gaps and detectable ambiguities
 leave affected inputs muted or scenes unchanged and request owner review.
 Reports describe observed state, not continuous guarantees.
 Interrupted side effects are reconciled, never blindly repeated.
@@ -31,14 +31,14 @@ import math
 from obsws_python.error import OBSSDKError, OBSSDKRequestError, OBSSDKTimeoutError
 from websocket import WebSocketConnectionClosedException, WebSocketTimeoutException
 
-from cynthia_obs.guardian.guardian_obs import (
+from cynthia_obs.rowan.rowan_obs import (
     BRB_SCENE,
-    GuardianOBS,
     MuteMonitor,
+    RowanOBS,
     UnsafeConfiguration,
     UnsafeScene,
 )
-from cynthia_obs.guardian.guardian_policy import StreamGuard
+from cynthia_obs.rowan.rowan_policy import StreamGuard
 
 OBS_OUTAGE_SECONDS = 10
 OBS_RESUME_STARTUP_SECONDS = 120
@@ -52,7 +52,7 @@ class ObsControlError(Exception):
     """OBS control failed in a way that may be configuration or authentication."""
 
 
-class StreamGuardian:
+class StreamRowan:
     """Coordinate persisted stream intent, OBS containment, and recovery."""
 
     def __init__(self, state, obs_factory, terminate_obs, event_factory=None):
@@ -102,14 +102,14 @@ class StreamGuardian:
         return self.report.copy()
 
     def close(self):
-        """Stop the persistent OBS event worker when the guardian exits."""
+        """Stop the persistent OBS event worker when Rowan exits."""
         self.monitor.close()
 
     def confirm_live(self):
         """Check the current stream state without changing OBS."""
         client = self.obs_factory()
         try:
-            return GuardianOBS(client, self.state).status()
+            return RowanOBS(client, self.state).status()
         finally:
             client.disconnect()
 
@@ -194,7 +194,7 @@ class StreamGuardian:
                 return self._fail("obs_unavailable")
             return self._report("unknown", "obs_retry")
         except Exception:
-            return self._fail("guardian_error")
+            return self._fail("rowan_error")
 
     def _fail(self, reason="unsafe_state"):
         if self._terminated:
@@ -243,7 +243,7 @@ class StreamGuardian:
                 )
                 self.guard.resolved()
             client = self._observe(self.obs_factory, connecting=True)
-            obs = GuardianOBS(client, self.state, self.monitor)
+            obs = RowanOBS(client, self.state, self.monitor)
             streaming = self._observe(obs.status)
             may_be_live = streaming
             if streaming and self._terminated:
@@ -448,7 +448,7 @@ class StreamGuardian:
                 try:
                     self.state.update(stream_resume_pending=False)
                 except Exception:
-                    return self._fail("guardian_error")
+                    return self._fail("rowan_error")
                 return self._fail("obs_mutation_uncertain")
             startup = (
                 not shutdown
@@ -472,7 +472,7 @@ class StreamGuardian:
             elif mutation:
                 reason = "obs_mutation_uncertain"
             else:
-                reason = "guardian_error"
+                reason = "rowan_error"
             if not may_be_live and not shutdown:
                 try:
                     self.state.update(

@@ -1,4 +1,4 @@
-"""Inspect or manually restart the independent Cynthia guardian's bot."""
+"""Inspect or manually restart the independent Cynthia Rowan's bot."""
 
 import argparse
 import json
@@ -6,10 +6,10 @@ import socket
 
 
 def main():
-    """Query guardian state or permit a deliberately stopped bot to start."""
+    """Query Rowan state or permit a deliberately stopped bot to start."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("status", "start"))
-    parser.add_argument("--socket", default="/run/cynthia-guardian/guardian.sock")
+    parser.add_argument("--socket", default="/run/cynthia-rowan/rowan.sock")
     args = parser.parse_args()
     request = {"type": "status"} if args.command == "status" else {"type": "start"}
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
@@ -19,7 +19,7 @@ def main():
         with client.makefile("rb") as response:
             result = json.loads(response.readline(65537))
     if not result.get("ok"):
-        raise SystemExit("Guardian rejected the request.")
+        raise SystemExit("Rowan rejected the request.")
     print(json.dumps(result, indent=2))
 
 

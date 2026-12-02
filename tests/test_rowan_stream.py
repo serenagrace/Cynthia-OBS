@@ -2,20 +2,20 @@ from threading import Timer
 from types import SimpleNamespace
 
 from obsws_python.error import OBSSDKError, OBSSDKRequestError
-from test_guardian_obs import FakeOBS
+from test_rowan_obs import FakeOBS
 
-from cynthia_obs.guardian.guardian_obs import BRB_SCENE
-from cynthia_obs.guardian.guardian_state import GuardianState
-from cynthia_obs.guardian.guardian_stream import StreamGuardian
+from cynthia_obs.rowan.rowan_obs import BRB_SCENE
+from cynthia_obs.rowan.rowan_state import RowanState
+from cynthia_obs.rowan.rowan_stream import StreamRowan
 
 
 def setup_guard(tmp_path, **fields):
-    state = GuardianState(tmp_path / "state.json")
+    state = RowanState(tmp_path / "state.json")
     if fields:
         state.update(**fields)
     obs = FakeOBS()
     terminated = []
-    guard = StreamGuardian(state, lambda: obs, lambda: terminated.append(True))
+    guard = StreamRowan(state, lambda: obs, lambda: terminated.append(True))
     return guard, state, obs, terminated
 
 
@@ -35,8 +35,8 @@ def test_restart_reconciles_brb_and_manual_scene(tmp_path):
     guard.tick(now=1000, healthy=False)
     guard.tick(now=1010, healthy=False)
     obs.current = "Owner"
-    guard = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: terminated.append(True)
+    guard = StreamRowan(
+        RowanState(state.path), lambda: obs, lambda: terminated.append(True)
     )
     assert guard.tick(now=1020, healthy=True)["action"] == "released"
     assert obs.current == "Owner" and obs.muted["Microphone"] and not terminated
@@ -145,7 +145,7 @@ def test_start_reply_lost_is_not_replayed(tmp_path):
     assert guard.tick(now=100, healthy=False, resume=True)["action"] == "terminate_obs"
     assert state.data["stream_start_pending"] is True
     assert terminated == [True]
-    guard = StreamGuardian(GuardianState(state.path), lambda: obs, lambda: None)
+    guard = StreamRowan(RowanState(state.path), lambda: obs, lambda: None)
     assert (
         guard.tick(now=101, healthy=False, resume=True)["action"] == "resume_reconciled"
     )
@@ -196,8 +196,8 @@ def test_observation_outage_survives_restart_and_recovery_resets_timer(tmp_path)
     guard, state, obs, terminated = setup_guard(tmp_path)
     obs.fail = "status"
     assert guard.tick(now=100, healthy=True)["action"] == "obs_retry"
-    guard = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: terminated.append(True)
+    guard = StreamRowan(
+        RowanState(state.path), lambda: obs, lambda: terminated.append(True)
     )
     assert guard.tick(now=109, healthy=True)["action"] == "obs_retry"
     obs.fail = None
@@ -209,13 +209,13 @@ def test_observation_outage_survives_restart_and_recovery_resets_timer(tmp_path)
 
 
 def test_connection_factory_outage_retries_without_claiming_safety(tmp_path):
-    state = GuardianState(tmp_path / "state.json")
+    state = RowanState(tmp_path / "state.json")
     terminated = []
 
     def unavailable():
         raise OSError("no websocket")
 
-    guard = StreamGuardian(state, unavailable, lambda: terminated.append(True))
+    guard = StreamRowan(state, unavailable, lambda: terminated.append(True))
     assert guard.tick(now=100, healthy=True)["status"] == "unknown"
     assert guard.tick(now=110, healthy=True)["action"] == "terminate_obs"
     assert terminated == [True]
@@ -228,8 +228,8 @@ def test_authorized_boot_resume_waits_120_seconds_for_obs(tmp_path):
     obs.streaming = False
     obs.fail = "status"
     assert guard.tick(now=100, healthy=True, resume=True)["action"] == "obs_retry"
-    restarted = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: terminated.append(True)
+    restarted = StreamRowan(
+        RowanState(state.path), lambda: obs, lambda: terminated.append(True)
     )
     assert restarted.tick(now=219, healthy=True, resume=True)["action"] == "obs_retry"
     assert (
@@ -285,13 +285,13 @@ def test_unsafe_brb_configuration_refuses_offline_resume_with_reason(tmp_path):
 
 
 def test_obs_auth_error_is_not_reported_as_service_unavailable(tmp_path):
-    state = GuardianState(tmp_path / "state.json")
+    state = RowanState(tmp_path / "state.json")
     terminated = []
 
     def bad_auth():
         raise OBSSDKError("secret must not leak")
 
-    guard = StreamGuardian(state, bad_auth, lambda: terminated.append(True))
+    guard = StreamRowan(state, bad_auth, lambda: terminated.append(True))
     result = guard.tick(now=100, healthy=True)
     assert result == {
         "status": "unsafe",
@@ -311,8 +311,8 @@ def test_shutdown_unconfirmed_stop_is_not_replayed_after_restart(tmp_path):
     obs.stop_stream = unconfirmed_stop
     assert guard.tick(now=100, healthy=True, shutdown=True)["action"] == "terminate_obs"
     assert state.data["stream_live_intent"] is False
-    guard = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: terminated.append(True)
+    guard = StreamRowan(
+        RowanState(state.path), lambda: obs, lambda: terminated.append(True)
     )
     assert guard.tick(now=101, healthy=True, shutdown=True)["action"] == "terminate_obs"
     assert obs.changes == [("stop",)] and terminated == [True, True]
@@ -374,8 +374,8 @@ def test_shutdown_unconfirmed_stop_then_offline_reconciles(tmp_path):
 
     obs.stop_stream = stop_then_disconnect
     assert guard.tick(now=100, healthy=True, shutdown=True)["action"] == "terminate_obs"
-    guard = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: terminated.append(True)
+    guard = StreamRowan(
+        RowanState(state.path), lambda: obs, lambda: terminated.append(True)
     )
     assert guard.tick(now=101, healthy=True, shutdown=True)["status"] == "offline"
     assert obs.changes == [("stop",)] and terminated == [True]
@@ -384,8 +384,8 @@ def test_shutdown_unconfirmed_stop_then_offline_reconciles(tmp_path):
 def test_failure_timer_survives_worker_restart(tmp_path):
     guard, state, obs, terminated = setup_guard(tmp_path)
     guard.tick(now=100, healthy=False)
-    restarted = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: terminated.append(True)
+    restarted = StreamRowan(
+        RowanState(state.path), lambda: obs, lambda: terminated.append(True)
     )
     assert restarted.tick(now=110, healthy=False)["action"] == "entered"
     assert not terminated
@@ -489,7 +489,7 @@ class FakeEvents:
 
 
 def setup_monitored_guard(tmp_path):
-    state = GuardianState(tmp_path / "state.json")
+    state = RowanState(tmp_path / "state.json")
     obs = FakeOBS()
     events = []
     terminated = []
@@ -515,7 +515,7 @@ def setup_monitored_guard(tmp_path):
             events[-1].emit_scene(name)
 
     obs.set_current_program_scene = scene_and_emit
-    guard = StreamGuardian(state, lambda: obs, lambda: terminated.append(True), factory)
+    guard = StreamRowan(state, lambda: obs, lambda: terminated.append(True), factory)
     return guard, state, obs, events, terminated, factory
 
 
@@ -668,9 +668,7 @@ def test_interrupted_audio_restore_never_replays_after_restart(tmp_path):
     assert guard.tick(now=111, healthy=True)["action"] == "terminate_obs"
     assert state.data["brb"]["phase"] == "restoring" and terminated == [True]
     guard.close()
-    restarted = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: None, factory
-    )
+    restarted = StreamRowan(RowanState(state.path), lambda: obs, lambda: None, factory)
     result = restarted.tick(now=112, healthy=True)
     assert result["action"] == "restore_interrupted"
     assert attempts == [("Microphone", False)]
@@ -729,7 +727,7 @@ def test_interleaved_external_and_pending_events_preserve_desire(tmp_path):
     guard.tick(now=110, healthy=False)
     obs.muted["Already muted"] = False
     events[-1].emit("Already muted", False)
-    # Delay the guardian's own event, then inject an interleaved owner event.
+    # Delay the rowan's own event, then inject an interleaved owner event.
     obs.set_input_mute = lambda name, value: obs.muted.__setitem__(name, value)
     guard.tick(now=111, healthy=False)
     events[-1].emit("Already muted", False)
@@ -745,9 +743,7 @@ def test_restart_event_history_is_never_assumed_complete(tmp_path):
     guard.tick(now=100, healthy=False)
     guard.tick(now=110, healthy=False)
     guard.close()
-    restarted = StreamGuardian(
-        GuardianState(state.path), lambda: obs, lambda: None, factory
-    )
+    restarted = StreamRowan(RowanState(state.path), lambda: obs, lambda: None, factory)
     result = restarted.tick(now=111, healthy=True)
     assert result["action"] == "scene_review"
     assert set(result["audio_review"]) == set(obs.muted)
@@ -762,8 +758,8 @@ def test_review_survives_restart_until_explicitly_cleared(tmp_path):
     events[-1].alive = False
     guard.tick(now=111, healthy=True)
     guard.close()
-    reloaded = GuardianState(state.path)
-    restarted = StreamGuardian(reloaded, lambda: obs, lambda: None, factory)
+    reloaded = RowanState(state.path)
+    restarted = StreamRowan(reloaded, lambda: obs, lambda: None, factory)
     result = restarted.tick(now=112, healthy=True)
     assert result["audio_desired"]["Microphone"] is False
     assert result["scene_review"] == "Live"

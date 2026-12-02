@@ -1,4 +1,4 @@
-"""Pure elapsed-time decisions for the independent stream guardian."""
+"""Pure elapsed-time decisions for the independent Rowan stream supervisor."""
 
 from dataclasses import dataclass
 

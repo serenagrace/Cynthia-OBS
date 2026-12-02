@@ -51,8 +51,8 @@ def test_sample_unit_and_scene_reference_plugin_assets():
     assert set(manifest["tool"]["cynthia"]["plugin"]["files"]) == {
         "bin/obs.sh",
         "deploy/cynthia-obs.service",
-        "deploy/cynthia-guardian.service",
-        "deploy/cynthia-guardian-failed.service",
+        "deploy/cynthia-rowan.service",
+        "deploy/cynthia-rowan-failed.service",
         "deploy/xorg-headless.conf",
         "deploy/obs/Cynthia.json",
     }
@@ -64,21 +64,21 @@ def test_sample_unit_and_scene_reference_plugin_assets():
     assert scene["name"] == "Cynthia"
 
 
-def test_guardian_units_run_standalone_plugin_and_contain_obs_on_failure():
-    unit = (ROOT / "deploy" / "cynthia-guardian.service").read_text()
-    failed = (ROOT / "deploy" / "cynthia-guardian-failed.service").read_text()
-    assert "OnFailure=cynthia-guardian-failed.service" in unit
-    assert "-m cynthia_obs.guardian.supervisor" in unit
+def test_rowan_units_run_standalone_plugin_and_contain_obs_on_failure():
+    unit = (ROOT / "deploy" / "cynthia-rowan.service").read_text()
+    failed = (ROOT / "deploy" / "cynthia-rowan-failed.service").read_text()
+    assert "OnFailure=cynthia-rowan-failed.service" in unit
+    assert "-m cynthia_obs.rowan.supervisor" in unit
     assert "WatchdogSec=60" in unit
-    assert "-m cynthia_obs.guardian.guardian_emergency" in failed
+    assert "-m cynthia_obs.rowan.rowan_emergency" in failed
     assert (
         "ExecStopPost=/usr/bin/systemctl --no-block stop cynthia-obs.service" in failed
     )
 
 
 @pytest.fixture(scope="module")
-def guardian_wheel(tmp_path_factory):
-    directory = tmp_path_factory.mktemp("guardian-wheel")
+def rowan_wheel(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("rowan-wheel")
     result = subprocess.run(
         [
             sys.executable,
@@ -99,10 +99,10 @@ def guardian_wheel(tmp_path_factory):
 
 @pytest.mark.parametrize(
     "module",
-    ["cynthia_obs.guardian.supervisor", "cynthia_obs.guardian.guardian_emergency"],
+    ["cynthia_obs.rowan.supervisor", "cynthia_obs.rowan.rowan_emergency"],
 )
-def test_packaged_guardian_imports_and_help_without_bot_plugins(
-    guardian_wheel, tmp_path, module
+def test_packaged_rowan_imports_and_help_without_bot_plugins(
+    rowan_wheel, tmp_path, module
 ):
     code = """
 import importlib
@@ -123,14 +123,14 @@ def forbidden(name):
 class RejectBotImports(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if forbidden(fullname):
-            raise RuntimeError("Independent guardian imported " + fullname)
+            raise RuntimeError("Independent rowan imported " + fullname)
 
 sys.meta_path.insert(0, RejectBotImports())
 for name in (
-    "cynthia_obs.guardian.guardian_obs",
-    "cynthia_obs.guardian.guardian_stream",
-    "cynthia_obs.guardian.guardian_state",
-    "cynthia_obs.guardian.guardian_policy",
+    "cynthia_obs.rowan.rowan_obs",
+    "cynthia_obs.rowan.rowan_stream",
+    "cynthia_obs.rowan.rowan_state",
+    "cynthia_obs.rowan.rowan_policy",
 ):
     loaded = importlib.import_module(name)
     assert sys.argv[1] in loaded.__file__, loaded.__file__
@@ -141,11 +141,11 @@ try:
 except SystemExit as error:
     assert error.code == 0, error.code
 else:
-    raise AssertionError("Guardian did not process --help")
+    raise AssertionError("Rowan did not process --help")
 assert not any(forbidden(name) for name in sys.modules)
 """
     result = subprocess.run(
-        [sys.executable, "-I", "-c", code, str(guardian_wheel), module],
+        [sys.executable, "-I", "-c", code, str(rowan_wheel), module],
         cwd=tmp_path,
         capture_output=True,
         text=True,

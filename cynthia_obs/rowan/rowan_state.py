@@ -1,4 +1,4 @@
-"""Durable state for the independent Cynthia guardian."""
+"""Durable state for the independent Cynthia Rowan."""
 
 import fcntl
 import json
@@ -14,15 +14,15 @@ REBOOT_COOLDOWN = 3600
 
 
 class StateError(RuntimeError):
-    """Guardian state cannot safely be read or saved."""
+    """Rowan state cannot safely be read or saved."""
 
 
-def acquire_guardian_lock(state_path):
-    """Keep the guardian and its emergency fallback from acting concurrently."""
+def acquire_rowan_lock(state_path):
+    """Keep Rowan and its emergency fallback from acting concurrently."""
     directory = Path(state_path).parent
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     fd = os.open(
-        directory / "guardian.lock",
+        directory / "rowan.lock",
         os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW,
         0o600,
     )
@@ -30,11 +30,11 @@ def acquire_guardian_lock(state_path):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
-        raise StateError("Another guardian owns the state directory.")
+        raise StateError("Another Rowan owns the state directory.")
     return fd
 
 
-class GuardianState:
+class RowanState:
     """Store recovery intent in a private local directory, not on the drive."""
 
     def __init__(self, path):
@@ -92,7 +92,7 @@ class GuardianState:
                 ):
                     raise ValueError("invalid notices")
             except (OSError, ValueError, TypeError) as error:
-                raise StateError(f"Cannot read guardian state: {error}") from error
+                raise StateError(f"Cannot read Rowan state: {error}") from error
         else:
             self.data = {}
 
@@ -123,7 +123,7 @@ class GuardianState:
             finally:
                 os.close(directory)
         except (OSError, TypeError, ValueError) as error:
-            raise StateError(f"Cannot persist guardian state: {error}") from error
+            raise StateError(f"Cannot persist Rowan state: {error}") from error
         finally:
             if fd is not None:
                 os.close(fd)

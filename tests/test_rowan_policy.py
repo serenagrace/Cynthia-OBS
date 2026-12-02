@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from cynthia_obs.guardian.guardian_policy import StreamGuard
-from cynthia_obs.guardian.guardian_state import GuardianState, StateError
+from cynthia_obs.rowan.rowan_policy import StreamGuard
+from cynthia_obs.rowan.rowan_state import RowanState, StateError
 
 
 def test_guard_waits_then_brbs_and_stops_after_five_minutes():
@@ -44,17 +44,17 @@ def test_guard_never_starts_an_offline_stream():
 
 def test_automatic_reboot_limit_survives_restart_and_backward_clock(tmp_path):
     path = tmp_path / "state.json"
-    state = GuardianState(path)
+    state = RowanState(path)
     assert state.reserve_automatic_reboot(10000)
-    state = GuardianState(path)
+    state = RowanState(path)
     assert not state.reserve_automatic_reboot(9999)
     assert not state.reserve_automatic_reboot(13599)
     assert state.reserve_automatic_reboot(13600)
 
 
-def test_corrupt_guardian_state_fails_closed(tmp_path):
+def test_corrupt_rowan_state_fails_closed(tmp_path):
     path = tmp_path / "state.json"
     path.write_text('{"last_auto_reboot": "invalid"}')
     with pytest.raises(StateError):
-        GuardianState(path)
+        RowanState(path)
     assert json.loads(path.read_text()) == {"last_auto_reboot": "invalid"}

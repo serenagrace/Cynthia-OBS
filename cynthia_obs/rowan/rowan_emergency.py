@@ -1,4 +1,4 @@
-"""Contain OBS and attempt one rate-limited reboot if the guardian fails."""
+"""Contain OBS and attempt one rate-limited reboot if Rowan fails."""
 
 import argparse
 import asyncio
@@ -10,16 +10,16 @@ from pathlib import Path
 from dotenv import dotenv_values
 from obsws_python import ReqClient
 
-from cynthia_obs.guardian.guardian_obs import GuardianOBS
-from cynthia_obs.guardian.guardian_state import GuardianState, acquire_guardian_lock
-from cynthia_obs.guardian.supervisor import (
+from cynthia_obs.rowan.rowan_obs import RowanOBS
+from cynthia_obs.rowan.rowan_state import RowanState, acquire_rowan_lock
+from cynthia_obs.rowan.supervisor import (
     CLEANUP_SECONDS,
     REBOOT_FORCE_SECONDS,
     Supervisor,
     SystemServices,
 )
 
-logger = logging.getLogger("cynthia.guardian.emergency")
+logger = logging.getLogger("cynthia.rowan.emergency")
 
 
 def observe_live(env_file):
@@ -28,7 +28,7 @@ def observe_live(env_file):
     values = {**dotenv_values(env_file), **os.environ}
     host = values.get("OBS_WS_HOST") or "127.0.0.1"
     if host not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("Guardian requires a loopback OBS WebSocket host.")
+        raise ValueError("Rowan requires a loopback OBS WebSocket host.")
     client = ReqClient(
         host=host,
         port=int(values.get("OBS_WS_PORT") or 4455),
@@ -36,7 +36,7 @@ def observe_live(env_file):
         timeout=5,
     )
     try:
-        return GuardianOBS(client, None).status()
+        return RowanOBS(client, None).status()
     finally:
         client.disconnect()
 
@@ -131,20 +131,20 @@ async def recover(
 
 
 def main():
-    """Run the systemd failure helper under the guardian's exclusive lock."""
+    """Run the systemd failure helper under Rowan's exclusive lock."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state", default="/var/lib/cynthia-guardian/state.json")
+    parser.add_argument("--state", default="/var/lib/cynthia-rowan/state.json")
     parser.add_argument("--bot-unit", default="cynthia-bot.service")
     parser.add_argument("--obs-unit", default="cynthia-obs.service")
     parser.add_argument("--env-file", default=".env")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    lock_fd = acquire_guardian_lock(args.state)
+    lock_fd = acquire_rowan_lock(args.state)
     try:
         services = SystemServices(args.bot_unit, args.obs_unit)
         obs_stopped = False
         try:
-            state = GuardianState(args.state)
+            state = RowanState(args.state)
             confirm_before_containment(state, lambda: observe_live(args.env_file))
         finally:
             # Contain OBS even when durable recovery state is unreadable.

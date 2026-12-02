@@ -10,7 +10,7 @@ readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11,<3.12"
 dependencies = [
-    "cynthia>=2.0.1,<3",
+    "cynthia>=2.0.4,<3",
     "cycapture>=1.0.1,<2",
     "obsws-python>=1.8.1",
     "python-dotenv==1.2.4",
@@ -30,6 +30,7 @@ environment = ["OBS_WS_HOST", "OBS_WS_PORT", "OBS_WS_PASSWORD", "OBS_STREAM_KEY"
 api = 1
 name = "cynthia-obs"
 requires = ["cycapture"]
+dependency_repositories = { cycapture = "serenagrace/cycapture" }
 on_shutdown = ["cynthia_obs.lifecycle:stop_stream"]
 applications = ["cynthia_obs.applications"]
 daemons = ["cynthia_obs.daemon:OBSDaemon", "cynthia_obs.feed:OBSFeedDaemon"]
@@ -38,8 +39,8 @@ replaces = ["OBSDaemon", "OBSFeedDaemon"]
 files = [
     "bin/obs.sh",
     "deploy/cynthia-obs.service",
-    "deploy/cynthia-guardian.service",
-    "deploy/cynthia-guardian-failed.service",
+    "deploy/cynthia-rowan.service",
+    "deploy/cynthia-rowan-failed.service",
     "deploy/xorg-headless.conf",
     "deploy/obs/Cynthia.json",
 ]

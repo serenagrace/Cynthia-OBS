@@ -2,7 +2,7 @@
 
 OBS has no actor ID or compare-and-set. Matching an expected event is a
 best-effort correlation: an indistinguishable racing owner change may be
-mistaken for the guardian's own. Gaps and detectable races require review.
+mistaken for Rowan's own. Gaps and detectable races require review.
 """
 
 from collections import Counter, deque
@@ -11,13 +11,13 @@ from time import monotonic
 
 from obsws_python.error import OBSSDKRequestError
 
-BRB_SCENE = "Cynthia Guardian BRB"
-BACKGROUND = "Cynthia Guardian Background"
-LABEL = "Cynthia Guardian Message"
+BRB_SCENE = "Cynthia Rowan BRB"
+BACKGROUND = "Cynthia Rowan Background"
+LABEL = "Cynthia Rowan Message"
 
 
 class UnsafeScene(RuntimeError):
-    """The guardian cannot verify its standalone scene or audio state."""
+    """Rowan cannot verify its standalone scene or audio state."""
 
 
 class UnsafeConfiguration(UnsafeScene):
@@ -296,8 +296,8 @@ class MuteMonitor:
         return audio
 
 
-class GuardianOBS:
-    """Apply and verify guardian-owned OBS scene and audio changes."""
+class RowanOBS:
+    """Apply and verify Rowan-owned OBS scene and audio changes."""
 
     def __init__(self, client, state, monitor=None):
         self.client = client
@@ -321,7 +321,7 @@ class GuardianOBS:
         if BRB_SCENE not in scenes:
             names = {item["inputName"] for item in self.client.get_input_list().inputs}
             if names.intersection({BACKGROUND, LABEL}):
-                raise UnsafeConfiguration("Guardian input names are already in use")
+                raise UnsafeConfiguration("Rowan input names are already in use")
             self.client.create_scene(BRB_SCENE)
             video = self.client.get_video_settings()
             self.client.create_input(
@@ -364,7 +364,7 @@ class GuardianOBS:
                 for item in items
             )
         ):
-            raise UnsafeConfiguration("Unexpected guardian scene items")
+            raise UnsafeConfiguration("Unexpected Rowan scene items")
         for name, kind in (
             (BACKGROUND, "color_source_v3"),
             (LABEL, "text_ft2_source_v2"),
@@ -374,9 +374,9 @@ class GuardianOBS:
                 settings.input_kind != kind
                 or self.client.get_source_filter_list(name).filters
             ):
-                raise UnsafeConfiguration("Unexpected guardian source")
+                raise UnsafeConfiguration("Unexpected Rowan source")
         if self.client.get_source_filter_list(BRB_SCENE).filters:
-            raise UnsafeConfiguration("Unexpected guardian scene filter")
+            raise UnsafeConfiguration("Unexpected Rowan scene filter")
         video = self.client.get_video_settings()
         settings = self.client.get_input_settings(BACKGROUND).input_settings
         if (
@@ -384,10 +384,10 @@ class GuardianOBS:
             or settings.get("width") != video.base_width
             or settings.get("height") != video.base_height
         ):
-            raise UnsafeConfiguration("Guardian background is not opaque and full")
+            raise UnsafeConfiguration("Rowan background is not opaque and full")
         text = self.client.get_input_settings(LABEL).input_settings
         if text.get("text") != "Be right back" or text.get("from_file", False):
-            raise UnsafeConfiguration("Guardian text is not static")
+            raise UnsafeConfiguration("Rowan text is not static")
         background = next(item for item in items if item["sourceName"] == BACKGROUND)
         transform = self.client.get_scene_item_transform(
             BRB_SCENE, background["sceneItemId"]
@@ -405,7 +405,7 @@ class GuardianOBS:
                 for k in ("cropLeft", "cropRight", "cropTop", "cropBottom")
             )
         ):
-            raise UnsafeConfiguration("Guardian background transform is unsafe")
+            raise UnsafeConfiguration("Rowan background transform is unsafe")
 
     def audio_state(self):
         """Enumerate all inputs, ignoring only OBS's explicit non-audio error."""
@@ -428,7 +428,7 @@ class GuardianOBS:
         """Verify the standalone BRB scene is active with all inputs muted."""
         self.ensure_scene()
         if self.scene() != BRB_SCENE or not all(self.audio_state().values()):
-            raise UnsafeScene("Guardian containment was changed")
+            raise UnsafeScene("Rowan containment was changed")
 
     def enter_brb(self, now):
         """Persist recovery information before any scene or mute changes."""
@@ -440,7 +440,7 @@ class GuardianOBS:
             if not isinstance(existing, dict) or not isinstance(
                 existing.get("previous_scene"), str
             ):
-                raise UnsafeScene("BRB scene is not demonstrably guardian-owned")
+                raise UnsafeScene("BRB scene is not demonstrably Rowan-owned")
             previous = existing["previous_scene"]
         if self.monitor is not None:
             if isinstance(existing, dict) and isinstance(existing.get("audio"), dict):

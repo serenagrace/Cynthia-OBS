@@ -14,14 +14,14 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from cynthia_obs.guardian.guardian_state import (
+from cynthia_obs.rowan.rowan_state import (
     REBOOT_COOLDOWN,
-    GuardianState,
+    RowanState,
     StateError,
-    acquire_guardian_lock,
+    acquire_rowan_lock,
 )
 
-logger = logging.getLogger("cynthia.guardian")
+logger = logging.getLogger("cynthia.rowan")
 
 CLEANUP_SECONDS = 300
 REBOOT_FORCE_SECONDS = 30
@@ -174,7 +174,7 @@ class Supervisor:
             self.state.update(lifecycle=lifecycle, stream_resume_pending=resume)
             if resume:
                 self.state.queue_notice(
-                    "The host rebooted during a broadcast; the guardian will "
+                    "The host rebooted during a broadcast; Rowan will "
                     "attempt recovery on the BRB scene."
                 )
             elif mode != "shutdown":
@@ -443,7 +443,7 @@ class Supervisor:
                 self._save_lifecycle(phase="hard_stopped")
                 self.state.queue_notice(
                     "Cynthia did not finish shutting down in time; "
-                    "the guardian terminated its supervised process."
+                    "Rowan terminated its supervised process."
                 )
             return
 
@@ -558,20 +558,20 @@ class Supervisor:
                         self.stream_contained = True
                         self.state.update(stream_resume_pending=False)
                         self.state.queue_notice(
-                            "The stream guardian became unresponsive; its "
+                            "The Rowan stream monitor became unresponsive; its "
                             "supervised OBS service was asked to stop for safety."
                         )
                 return
             try:
                 report = self.stream_task.result()
             except Exception:
-                logger.exception("Stream guardian failed.")
+                logger.exception("Rowan stream supervisor failed.")
                 if not self.stream_contained:
                     await self.services.stop_obs()
                     self.stream_contained = True
                     self.state.update(stream_resume_pending=False)
                     self.state.queue_notice(
-                        "The stream guardian failed; its supervised OBS service "
+                        "The Rowan stream supervisor failed; its supervised OBS service "
                         "was asked to stop as a safety precaution."
                     )
             else:
@@ -583,14 +583,14 @@ class Supervisor:
                 ):
                     self.stream_contained = False
                 notices = {
-                    "entered": "The stream guardian switched to BRB after capture health failed.",
-                    "restored": "Capture recovered; the guardian restored the previous OBS scene.",
-                    "released": "Capture recovered; the guardian left your manually selected scene unchanged.",
-                    "stopped": "The guardian stopped the broadcast after five minutes on BRB.",
-                    "resumed": "The guardian resumed the broadcast on BRB after the host rebooted.",
-                    "resume_refused": "The guardian could not safely resume the broadcast.",
-                    "terminate_obs": "OBS could not be controlled safely; the guardian requested its service stop.",
-                    "termination_failed": "The guardian could not stop the OBS service; stream safety is not confirmed.",
+                    "entered": "The Rowan stream monitor switched to BRB after capture health failed.",
+                    "restored": "Capture recovered; Rowan restored the previous OBS scene.",
+                    "released": "Capture recovered; Rowan left your manually selected scene unchanged.",
+                    "stopped": "Rowan stopped the broadcast after five minutes on BRB.",
+                    "resumed": "Rowan resumed the broadcast on BRB after the host rebooted.",
+                    "resume_refused": "Rowan could not safely resume the broadcast.",
+                    "terminate_obs": "OBS could not be controlled safely; Rowan requested its service stop.",
+                    "termination_failed": "Rowan could not stop the OBS service; stream safety is not confirmed.",
                 }
                 if action in notices and action != self.last_stream_action:
                     self.state.queue_notice(notices[action])
@@ -610,9 +610,7 @@ class Supervisor:
                             ]
                             pieces.append("audio " + ", ".join(labels))
                             if len(audio) > 10:
-                                pieces.append(
-                                    "additional inputs are in guardian status"
-                                )
+                                pieces.append("additional inputs are in Rowan status")
                         self.state.queue_notice(
                             "OBS recovery needs manual review; last desired states: "
                             + "; ".join(pieces)
@@ -683,11 +681,11 @@ async def serve(supervisor, path, *, lock_fd=None):
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     owns_lock = lock_fd is None
     if owns_lock:
-        lock_fd = acquire_guardian_lock(supervisor.state.path)
+        lock_fd = acquire_rowan_lock(supervisor.state.path)
     if path.is_symlink() or (path.exists() and not path.is_socket()):
         if owns_lock:
             os.close(lock_fd)
-        raise RuntimeError("Guardian socket path is not a socket.")
+        raise RuntimeError("Rowan socket path is not a socket.")
     if path.exists():
         path.unlink()
 
@@ -698,13 +696,13 @@ async def serve(supervisor, path, *, lock_fd=None):
                 "3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
             )
             if uid not in {0, os.geteuid()}:
-                raise PermissionError("Guardian request is not authorized.")
+                raise PermissionError("Rowan request is not authorized.")
             data = await asyncio.wait_for(reader.readline(), 2)
             if len(data) > MAX_MESSAGE or not data.endswith(b"\n"):
                 raise ValueError("Invalid message size.")
             result = supervisor.handle(json.loads(data))
         except Exception as error:
-            logger.warning("Rejected guardian request: %s", error)
+            logger.warning("Rejected Rowan request: %s", error)
             result = {"ok": False}
         try:
             writer.write(json.dumps(result).encode() + b"\n")
@@ -724,7 +722,7 @@ async def serve(supervisor, path, *, lock_fd=None):
                 try:
                     await supervisor.tick()
                 except Exception:
-                    logger.exception("Guardian supervision failed.")
+                    logger.exception("Rowan supervision failed.")
                 if not supervisor.stream_stuck:
                     notify_systemd("WATCHDOG=1")
                 await asyncio.sleep(1)
@@ -736,8 +734,8 @@ async def serve(supervisor, path, *, lock_fd=None):
 def main():
     """Load local configuration and run the independent supervisor."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--socket", default="/run/cynthia-guardian/guardian.sock")
-    parser.add_argument("--state", default="/var/lib/cynthia-guardian/state.json")
+    parser.add_argument("--socket", default="/run/cynthia-rowan/rowan.sock")
+    parser.add_argument("--state", default="/var/lib/cynthia-rowan/state.json")
     parser.add_argument("--bot-unit", default="cynthia-bot.service")
     parser.add_argument("--obs-unit", default="cynthia-obs.service")
     parser.add_argument("--env-file", default=".env")
@@ -745,12 +743,12 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from obsws_python import EventClient, ReqClient
 
-    from cynthia_obs.guardian.guardian_stream import StreamGuardian
+    from cynthia_obs.rowan.rowan_stream import StreamRowan
 
     values = {**dotenv_values(args.env_file), **os.environ}
     host = values.get("OBS_WS_HOST") or "127.0.0.1"
     if host not in {"localhost", "127.0.0.1", "::1"}:
-        raise RuntimeError("Guardian requires a loopback OBS WebSocket host.")
+        raise RuntimeError("Rowan requires a loopback OBS WebSocket host.")
     port = int(values.get("OBS_WS_PORT") or 4455)
     password = values.get("OBS_WS_PASSWORD") or ""
 
@@ -760,17 +758,17 @@ def main():
     def event_factory():
         return EventClient(host=host, port=port, password=password, timeout=5, subs=12)
 
-    lock_fd = acquire_guardian_lock(args.state)
+    lock_fd = acquire_rowan_lock(args.state)
     try:
         try:
-            state = GuardianState(args.state)
+            state = RowanState(args.state)
         except StateError:
             logger.critical(
-                "Guardian state is unreadable; stopping the dedicated OBS service."
+                "Rowan state is unreadable; stopping the dedicated OBS service."
             )
             terminate_obs(args.obs_unit)
             raise
-        stream = StreamGuardian(
+        stream = StreamRowan(
             state,
             obs_factory,
             lambda: terminate_obs(args.obs_unit),

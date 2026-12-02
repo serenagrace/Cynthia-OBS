@@ -1,5 +1,5 @@
 [Unit]
-Description=Contain OBS and recover after the Cynthia guardian fails
+Description=Contain OBS and recover after the Cynthia Rowan fails
 DefaultDependencies=no
 Before=shutdown.target
 
@@ -7,8 +7,8 @@ Before=shutdown.target
 Type=oneshot
 User=root
 WorkingDirectory=/srv/usr/cynthia
-StateDirectory=cynthia-guardian
+StateDirectory=cynthia-rowan
 StateDirectoryMode=0700
 TimeoutStartSec=450
-ExecStart=/srv/usr/cynthia/env/bin/python -m cynthia_obs.guardian.guardian_emergency
+ExecStart=/srv/usr/cynthia/env/bin/python -m cynthia_obs.rowan.rowan_emergency
 ExecStopPost=/usr/bin/systemctl --no-block stop cynthia-obs.service

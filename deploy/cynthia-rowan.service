@@ -1,8 +1,8 @@
 [Unit]
-Description=Cynthia independent recovery guardian
+Description=Cynthia independent recovery Rowan
 After=network-online.target
 Wants=network-online.target
-OnFailure=cynthia-guardian-failed.service
+OnFailure=cynthia-rowan-failed.service
 StartLimitIntervalSec=600
 StartLimitBurst=5
 
@@ -11,11 +11,11 @@ Type=notify
 NotifyAccess=main
 User=root
 WorkingDirectory=/srv/usr/cynthia
-RuntimeDirectory=cynthia-guardian
+RuntimeDirectory=cynthia-rowan
 RuntimeDirectoryMode=0700
-StateDirectory=cynthia-guardian
+StateDirectory=cynthia-rowan
 StateDirectoryMode=0700
-ExecStart=/srv/usr/cynthia/env/bin/python -m cynthia_obs.guardian.supervisor
+ExecStart=/srv/usr/cynthia/env/bin/python -m cynthia_obs.rowan.supervisor
 Restart=always
 RestartSec=3
 WatchdogSec=60

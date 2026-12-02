@@ -3,14 +3,14 @@ from types import SimpleNamespace
 import pytest
 from obsws_python.error import OBSSDKRequestError
 
-from cynthia_obs.guardian.guardian_obs import (
+from cynthia_obs.rowan.rowan_obs import (
     BACKGROUND,
     BRB_SCENE,
     LABEL,
-    GuardianOBS,
+    RowanOBS,
     UnsafeScene,
 )
-from cynthia_obs.guardian.guardian_state import GuardianState
+from cynthia_obs.rowan.rowan_state import RowanState
 
 
 class FakeOBS:
@@ -132,13 +132,13 @@ class FakeOBS:
         pass
 
 
-def test_guardian_mutes_before_brb_and_conservatively_retains_mutes(tmp_path):
+def test_rowan_mutes_before_brb_and_conservatively_retains_mutes(tmp_path):
     client = FakeOBS()
-    state = GuardianState(tmp_path / "state.json")
-    obs = GuardianOBS(client, state)
+    state = RowanState(tmp_path / "state.json")
+    obs = RowanOBS(client, state)
     obs.enter_brb(10)
     assert client.changes == [("mute", "Microphone", True), ("scene", BRB_SCENE)]
-    assert GuardianState(state.path).data["brb"]["previous_scene"] == "Live"
+    assert RowanState(state.path).data["brb"]["previous_scene"] == "Live"
     # Owner can unmute and re-mute between polls; ownership is unprovable.
     client.muted["Microphone"] = False
     client.muted["Microphone"] = True
@@ -149,22 +149,22 @@ def test_guardian_mutes_before_brb_and_conservatively_retains_mutes(tmp_path):
     assert state.data["brb"] is None
 
 
-def test_guardian_does_not_restore_manually_changed_scene(tmp_path):
+def test_rowan_does_not_restore_manually_changed_scene(tmp_path):
     client = FakeOBS()
-    obs = GuardianOBS(client, GuardianState(tmp_path / "state.json"))
+    obs = RowanOBS(client, RowanState(tmp_path / "state.json"))
     obs.enter_brb(10)
     client.current = "Owner scene"
     assert obs.restore() == "released"
     assert client.current == "Owner scene"
 
 
-def test_guardian_creates_its_static_scene(tmp_path):
+def test_rowan_creates_its_static_scene(tmp_path):
     client = FakeOBS()
     client.scenes = []
     client.items = []
     client.kinds = {}
     client.settings = {}
-    obs = GuardianOBS(client, GuardianState(tmp_path / "state.json"))
+    obs = RowanOBS(client, RowanState(tmp_path / "state.json"))
     obs.enter_brb(10)
     assert client.current == BRB_SCENE
     assert set(client.kinds) == {BACKGROUND, LABEL}
@@ -178,7 +178,7 @@ def test_unknown_audio_error_is_not_treated_as_non_audio(tmp_path, code):
         raise OBSSDKRequestError("GetInputMute", code, "failed")
 
     client.get_input_mute = fail
-    obs = GuardianOBS(client, GuardianState(tmp_path / "state.json"))
+    obs = RowanOBS(client, RowanState(tmp_path / "state.json"))
     with pytest.raises(OBSSDKRequestError):
         obs.enter_brb(10)
     assert not client.changes
@@ -187,7 +187,7 @@ def test_unknown_audio_error_is_not_treated_as_non_audio(tmp_path, code):
 @pytest.mark.parametrize(
     "corrupt", ["extra", "duplicate", "filter", "background", "crop", "text"]
 )
-def test_guardian_refuses_unsafe_existing_scene(tmp_path, corrupt):
+def test_rowan_refuses_unsafe_existing_scene(tmp_path, corrupt):
     client = FakeOBS()
     if corrupt == "extra":
         client.items.append({"sourceName": "Capture", "sceneItemEnabled": True})
@@ -201,7 +201,7 @@ def test_guardian_refuses_unsafe_existing_scene(tmp_path, corrupt):
         client.transform["cropLeft"] = 1
     else:
         client.settings[LABEL]["from_file"] = True
-    obs = GuardianOBS(client, GuardianState(tmp_path / "state.json"))
+    obs = RowanOBS(client, RowanState(tmp_path / "state.json"))
     with pytest.raises(UnsafeScene):
         obs.enter_brb(10)
     assert not client.changes
