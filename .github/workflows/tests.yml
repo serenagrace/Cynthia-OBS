@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CYNTHIA_RELEASE_TAG: ${{ vars.CYNTHIA_RELEASE_TAG }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libdbus-1-dev libglib2.0-dev pkg-config
+      - name: Install published Cynthia and plugins
+        run: |
+          test -n "$CYNTHIA_RELEASE_TAG" || { echo "Set CYNTHIA_RELEASE_TAG to the Cynthia release used at publication."; exit 1; }
+          gh release view "$CYNTHIA_RELEASE_TAG" --repo serenagrace/cynthia >/dev/null
+          python -m pip install "cynthia @ git+https://github.com/serenagrace/cynthia.git@$CYNTHIA_RELEASE_TAG"
+          python -m pip install "cycapture @ git+https://github.com/serenagrace/cycapture.git@master"
+          python -m pip install -e ".[dev]"
+          python -m pip check
+      - name: Check formatting
+        run: |
+          isort --check-only .
+          black --check --target-version py311 .
+      - name: Run offline tests
+        run: python -m pytest

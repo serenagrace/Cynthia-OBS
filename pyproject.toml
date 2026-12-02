@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cynthia-obs"
+version = "0.1.0"
+description = "OBS operations and capture feed for Cynthia"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "cynthia>=1.10.2,<2",
+    "cycapture>=0.1.0,<1",
+    "obsws-python>=1.8.1",
+    "numpy<2.0.0",
+    "opencv-python-headless<5.1",
+    "pyyaml==6.0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "black", "isort", "pre-commit"]
+
+[tool.cynthia.plugin]
+api = 1
+name = "cynthia-obs"
+requires = ["cycapture"]
+applications = ["cynthia_obs.applications"]
+daemons = ["cynthia_obs.daemon:OBSDaemon", "cynthia_obs.feed:OBSFeedDaemon"]
+cogs = []
+replaces = ["OBSDaemon", "OBSFeedDaemon"]
+
+[tool.setuptools.packages.find]
+include = ["cynthia_obs*"]
+
+[tool.isort]
+profile = "black"
+py_version = 311
+
+[tool.black]
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
