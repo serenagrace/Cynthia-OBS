@@ -98,4 +98,11 @@ services, then restore both old units and the matching old core checkout,
 or restore a previous supervision scheme; never run two guardians. Retain the
 state. See Cynthia's operations guide for full safety and recovery limitations.
 
+## Development
+
+Install the Python 3.11 development dependencies, then run
+`env/bin/pre-commit install --install-hooks` to enable formatting checks on
+commits and pushes. Activate `env` before running `bin/black.sh` to format the
+project.
+
 Licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
