@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cynthia-obs"
-version = "0.1.0"
+version = "1.0.0"
 description = "OBS operations and capture feed for Cynthia"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11,<3.12"
 dependencies = [
-    "cynthia>=1.11.0,<2",
-    "cycapture>=0.1.0,<1",
+    "cynthia>=1.11.0,<3",
+    "cycapture>=0.1.0,<2",
     "obsws-python>=1.8.1",
     "numpy<2.0.0",
     "opencv-python-headless<5.1",
