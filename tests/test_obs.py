@@ -640,6 +640,7 @@ def test_obs_service_initializes_in_child_and_serves_ready_config_and_status(
 ):
     import asyncio
     import os
+    import tempfile
     import time
     from multiprocessing import Manager
     from pathlib import Path
@@ -655,8 +656,9 @@ def test_obs_service_initializes_in_child_and_serves_ready_config_and_status(
     manager = Manager()
     closed = manager.dict()
     shared = manager.dict()
-    socket_path = Path(__file__).parent / f".obs-service-{os.getpid()}.sock"
-    bot_path = Path(__file__).parent / f".obs-bot-{os.getpid()}.sock"
+    socket_dir = tempfile.TemporaryDirectory(prefix="obs-test-")
+    socket_path = Path(socket_dir.name) / "service.sock"
+    bot_path = Path(socket_dir.name) / "bot.sock"
 
     class FakeOBSControl:
         @classmethod
@@ -778,6 +780,7 @@ def test_obs_service_initializes_in_child_and_serves_ready_config_and_status(
         manager.shutdown()
         socket_path.unlink(missing_ok=True)
         bot_path.unlink(missing_ok=True)
+        socket_dir.cleanup()
 
     assert not service.process.is_alive()
     assert closed_pid == service.process.pid
