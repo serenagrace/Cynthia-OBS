@@ -1,0 +1,20 @@
+[Unit]
+Description=Cynthia headless OBS, independent of the bot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+# Change this to the account that owns OBS's profile and scene collection.
+User=youruser
+WorkingDirectory=/srv/usr/cynthia
+ExecStart=/srv/usr/cynthia/bin/obs.sh --once
+Restart=on-failure
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -29,6 +29,12 @@ applications = ["cynthia_obs.applications"]
 daemons = ["cynthia_obs.daemon:OBSDaemon", "cynthia_obs.feed:OBSFeedDaemon"]
 cogs = []
 replaces = ["OBSDaemon", "OBSFeedDaemon"]
+files = [
+    "bin/obs.sh",
+    "deploy/cynthia-obs.service",
+    "deploy/xorg-headless.conf",
+    "deploy/obs/Cynthia.json",
+]
 
 [tool.setuptools.packages.find]
 include = ["cynthia_obs*"]
