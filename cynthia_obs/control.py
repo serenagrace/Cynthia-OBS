@@ -6,7 +6,7 @@ import threading
 import time
 
 import obsws_python as obsws
-from cynthia.utils.streamcfg import size_for
+from cycapture.streamcfg import size_for
 from obsws_python.error import OBSSDKError, OBSSDKRequestError
 from websocket import WebSocketException
 

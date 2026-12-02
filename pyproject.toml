@@ -4,15 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cynthia-obs"
-version = "1.0.0"
+version = "1.0.1"
 description = "OBS operations and capture feed for Cynthia"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11,<3.12"
 dependencies = [
-    "cynthia>=1.11.0,<3",
-    "cycapture>=0.1.0,<2",
+    "cynthia>=2.0.1,<3",
+    "cycapture>=1.0.1,<2",
     "obsws-python>=1.8.1",
+    "python-dotenv==1.2.4",
     "numpy<2.0.0",
     "opencv-python-headless<5.1",
     "pyyaml==6.0.2",
@@ -22,9 +23,14 @@ dependencies = [
 dev = ["pytest", "black", "isort", "pre-commit"]
 
 [tool.cynthia.plugin]
+config_defaults = "{\"obs\":{\"scene\":\"Cynthia\",\"layout_file\":\"obs_layout.yaml\",\"bitrate_kbps\":6000,\"restart_hours\":24,\"no_signal_stop_minutes\":10,\"overlay_lag_ms\":1700,\"auto_sync\":true},\"obsfeed\":{\"enabled\":true,\"port\":5000,\"bitrate\":\"50M\",\"fps\":60,\"height\":1080,\"delay_ms\":1000}}"
+config_aliases = { "obs_feed" = "obsfeed.enabled", "obs_feed_port" = "obsfeed.port", "obs_feed_bitrate" = "obsfeed.bitrate", "obs_feed_delay_ms" = "obsfeed.delay_ms", "obs_fps" = "obsfeed.fps", "obs_height" = "obsfeed.height", "twitch_bitrate_kbps" = "obs.bitrate_kbps", "twitch_restart_hours" = "obs.restart_hours", "twitch_no_signal_stop_minutes" = "obs.no_signal_stop_minutes" }
+config_prefixes = { "obs_" = "obs.", "obsfeed_" = "obsfeed.", "obs_feed_" = "obsfeed." }
+environment = ["OBS_WS_HOST", "OBS_WS_PORT", "OBS_WS_PASSWORD", "OBS_STREAM_KEY", "NOTIFY_SOCKET"]
 api = 1
 name = "cynthia-obs"
 requires = ["cycapture"]
+on_shutdown = ["cynthia_obs.lifecycle:stop_stream"]
 applications = ["cynthia_obs.applications"]
 daemons = ["cynthia_obs.daemon:OBSDaemon", "cynthia_obs.feed:OBSFeedDaemon"]
 cogs = []
@@ -32,6 +38,8 @@ replaces = ["OBSDaemon", "OBSFeedDaemon"]
 files = [
     "bin/obs.sh",
     "deploy/cynthia-obs.service",
+    "deploy/cynthia-guardian.service",
+    "deploy/cynthia-guardian-failed.service",
     "deploy/xorg-headless.conf",
     "deploy/obs/Cynthia.json",
 ]

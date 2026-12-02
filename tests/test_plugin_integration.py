@@ -17,7 +17,7 @@ def manifests():
         "https://github.com/serenagrace/cycapture.git",
         daemons=("cycapture.uvc:UVCDaemon", "cycapture.audio:AudioDaemon"),
         replaces=("UVCDaemon", "AudioDaemon"),
-        frame_provider="cycapture.frames:create_rings",
+        resource_provider="cycapture.frames:shared_resources",
     )
     obs = read_manifest(
         Path(__file__).resolve().parents[1],
@@ -64,6 +64,6 @@ def test_dman_registers_obs_with_capture_without_starting_hardware(
         assert not plugins.errors
         assert manager.loaded_daemons["OBSDaemon"] is daemon.OBSDaemon
         assert manager.loaded_daemons["OBSFeedDaemon"] is feed.OBSFeedDaemon
-        assert type(manager.ring) is frames.FrameRing
+        assert type(manager.resources["cycapture.video"]) is frames.FrameRing
     finally:
         asyncio.run(manager.stop_daemons())

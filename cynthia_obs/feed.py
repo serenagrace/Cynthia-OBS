@@ -5,16 +5,16 @@ import time
 from pathlib import Path
 
 from cycapture.encoder import Feed
-from cynthia.daemons.daemon import Daemon
-from cynthia.utils.config import Config
-from cynthia.utils.log import get_logger
-from cynthia.utils.streamcfg import (
+from cycapture.streamcfg import (
     DEFAULT_OBS_FPS,
     DEFAULT_OBS_HEIGHT,
     parse_fps,
     parse_height,
     setting,
 )
+from cynthia.daemons.daemon import Daemon
+from cynthia.utils.config import Config
+from cynthia.utils.log import get_logger
 
 logger = get_logger(__name__, logging.INFO)
 
@@ -43,6 +43,7 @@ class OBSFeedDaemon(Daemon):
     IPC_SERVICE = True
     WORKER_IPC = True
     CONFIG_SECTION = "obsfeed"
+    HOT_CONFIG_KEYS = ("fps", "height")
 
     @staticmethod
     def feed_arguments(config):
@@ -150,9 +151,7 @@ class OBSFeedDaemon(Daemon):
         super().__init__(
             dman,
             *self.feed_arguments(config),
-            ring=True,
-            audio_ring=True,
-            native_ring=True,
+            resources=("cycapture.video", "cycapture.audio", "cycapture.native"),
         )
         self.loop = loop
         self.start()
@@ -193,7 +192,10 @@ class OBSFeedDaemon(Daemon):
         fps = parse_fps(config.get("obs_fps", DEFAULT_OBS_FPS))
         height = parse_height(config.get("obs_height", DEFAULT_OBS_HEIGHT))
         await self.settings(obs_fps=fps, obs_height=height)
-        if self.feed_arguments(Config(previous)) != self.worker_arguments():
+        if (
+            self.feed_arguments(Config(previous, registry=config.registry))
+            != self.worker_arguments()
+        ):
             await self.restart_worker()
         supported = {"enabled", "port", "bitrate", "delay_ms", "fps", "height"}
         before = self._settings.get("obsfeed", {})

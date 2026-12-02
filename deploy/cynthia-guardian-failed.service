@@ -1,0 +1,14 @@
+[Unit]
+Description=Contain OBS and recover after the Cynthia guardian fails
+DefaultDependencies=no
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/srv/usr/cynthia
+StateDirectory=cynthia-guardian
+StateDirectoryMode=0700
+TimeoutStartSec=450
+ExecStart=/srv/usr/cynthia/env/bin/python -m cynthia_obs.guardian.guardian_emergency
+ExecStopPost=/usr/bin/systemctl --no-block stop cynthia-obs.service

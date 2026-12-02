@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from cynthia.utils.streamcfg import init_settings
+from cycapture.streamcfg import init_settings
 
 from cynthia_obs.control import OBSControl
 from cynthia_obs.layout import LayoutError, load_layout, normalize, source_name
@@ -292,7 +292,7 @@ def obs_daemon(config=None, uns=None):
         config=config or {},
         uns=uns or SimpleNamespace(),
         notify=AsyncMock(),
-        ring=Mock(),
+        resources={"cycapture.video": Mock()},
     )
     daemon.obs = Mock()
     daemon._output_lock = asyncio.Lock()
@@ -723,9 +723,7 @@ def test_obs_service_initializes_in_child_and_serves_ready_config_and_status(
         pending_state={},
         namespaces={},
         endpoints={"Bot": str(bot_path), "OBSDaemon": str(socket_path)},
-        ring=None,
-        native_ring=None,
-        audio_ring=None,
+        resources={},
     )
     service = OBSDaemon(dman)
     client = Client(dman.endpoints, backoff=0.05)

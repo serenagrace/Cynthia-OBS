@@ -71,4 +71,31 @@ using its launcher. On the next startup, Cynthia removes unchanged managed
 copies, but preserves edited files, installed systemd units, OBS profiles, and
 the Python package.
 
+## Independent recovery guardian
+
+The separately supervised guardian and its emergency fallback are in
+`cynthia_obs.guardian`, not in the bot process. Its parent package remains
+import-free: guardian startup never imports Cynthia,
+CyCapture, or the bot-side OBS daemon. Regression tests build the wheel and
+reject those imports while exercising both guardian entry modules.
+The guardian needs
+`obsws-python` and `python-dotenv`; its sample units are in `deploy/` and are
+copied by the plugin manager from this checkout. Review paths, credentials,
+permissions, and watchdog setup before installing units. The BRB scene uses
+built-in OBS color and text sources; no external media file is needed.
+The core's `cynthia-bot.service` and this plugin's OBS, guardian, and
+failed-guardian units form one supervision scheme. The failure unit still
+stops OBS even if the guardian fails, and both share the persistent state
+directory and lock. Do not remove the package while these units are active.
+
+For an upgrade from core `tools.*` guardian modules, schedule a broadcast
+outage and stop OBS and guardian-managed processes. Install the new plugin in
+the service Python, verify imports, and install both reviewed guardian units
+together before starting them. Existing local files and installed units are
+not automatically replaced. Socket and state formats remain unchanged; keep
+the state and hourly reboot cooldown. For rollback, stop the broadcast and
+services, then restore both old units and the matching old core checkout,
+or restore a previous supervision scheme; never run two guardians. Retain the
+state. See Cynthia's operations guide for full safety and recovery limitations.
+
 Licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).

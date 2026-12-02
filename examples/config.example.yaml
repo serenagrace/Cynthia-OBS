@@ -1,0 +1,16 @@
+# Merge these plugin settings into Cynthia config.yaml.
+obs:
+  scene: Cynthia
+  layout_file: obs_layout.yaml
+  auto_sync: true
+  overlay_lag_ms: 1700
+  bitrate_kbps: 6000
+  restart_hours: 24
+  no_signal_stop_minutes: 10
+obsfeed:
+  enabled: true
+  port: 5000
+  bitrate: 50M
+  fps: 60
+  height: 1080
+  delay_ms: 1000

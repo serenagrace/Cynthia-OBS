@@ -6,14 +6,14 @@ import threading
 import time
 from pathlib import Path
 
-from cynthia.daemons.service import ServiceDaemon
-from cynthia.utils.ipc import IPCError
-from cynthia.utils.streamcfg import (
+from cycapture.streamcfg import (
     parse_fps,
     parse_height,
     setting,
     shows_no_signal,
 )
+from cynthia.daemons.service import ServiceDaemon
+from cynthia.utils.ipc import IPCError
 
 from .control import OBSControl, OBSError
 from .layout import LayoutError, load_layout
@@ -34,6 +34,8 @@ class OBSDaemon(ServiceDaemon):
     """Control OBS and synchronize its live overlays outside the Discord bot."""
 
     CONFIG_SECTION = "obs"
+    AUTO_RESTART = True
+    MONITOR_HEARTBEAT = True
     REQUIRES = ()
     OPTIONAL_PEERS = ("OBSFeedDaemon",)
 
@@ -448,7 +450,10 @@ class OBSDaemon(ServiceDaemon):
         while self.ns.run:
             if self._auto_sync and self.overlay.active:
                 try:
-                    await asyncio.to_thread(self.overlay.sample, self.context.ring)
+                    await asyncio.to_thread(
+                        self.overlay.sample,
+                        self.context.resources.get("cycapture.video"),
+                    )
                 except (EOFError, OSError):
                     await self._reset_overlay()
                 except Exception:

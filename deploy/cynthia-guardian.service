@@ -1,0 +1,26 @@
+[Unit]
+Description=Cynthia independent recovery guardian
+After=network-online.target
+Wants=network-online.target
+OnFailure=cynthia-guardian-failed.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=root
+WorkingDirectory=/srv/usr/cynthia
+RuntimeDirectory=cynthia-guardian
+RuntimeDirectoryMode=0700
+StateDirectory=cynthia-guardian
+StateDirectoryMode=0700
+ExecStart=/srv/usr/cynthia/env/bin/python -m cynthia_obs.guardian.supervisor
+Restart=always
+RestartSec=3
+WatchdogSec=60
+WatchdogSignal=SIGKILL
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

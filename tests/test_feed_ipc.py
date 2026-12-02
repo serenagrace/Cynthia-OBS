@@ -20,10 +20,10 @@ class EmptyRing:
         return None
 
 
-def manager_for(manager, path, classes, settings=None, env=None):
+def manager_for(manager, path, classes, settings=None, env=None, registry=None):
     return SimpleNamespace(
         context=SimpleNamespace(
-            config=Config(settings or {}),
+            config=Config(settings or {}, registry=registry),
             env=Namespace(env or {}),
             args=Namespace({}),
             drive_path=None,
@@ -31,9 +31,11 @@ def manager_for(manager, path, classes, settings=None, env=None):
         uns=manager.Namespace(),
         namespaces=manager.dict(),
         pending_state={},
-        ring=EmptyRing(),
-        native_ring=EmptyRing(),
-        audio_ring=EmptyRing(),
+        resources={
+            "cycapture.video": EmptyRing(),
+            "cycapture.native": EmptyRing(),
+            "cycapture.audio": EmptyRing(),
+        },
         endpoints={
             cls.__name__: str(path / (cls.__name__ + ".sock")) for cls in classes
         },
@@ -61,7 +63,9 @@ def stop(daemons):
         daemon.close()
 
 
-def test_obsfeed_invalid_video_config_preserves_state_and_worker(monkeypatch, tmp_path):
+def test_obsfeed_invalid_video_config_preserves_state_and_worker(
+    monkeypatch, tmp_path, obs_registry
+):
     generations = multiprocessing.Value("i", 0)
     start_worker = OBSFeedDaemon._start_worker
 
@@ -75,7 +79,9 @@ def test_obsfeed_invalid_video_config_preserves_state_and_worker(monkeypatch, tm
         initial = {
             "obsfeed": {"enabled": False, "port": 5000, "fps": 30, "height": 720}
         }
-        dman = manager_for(manager, tmp_path, [OBSFeedDaemon], initial)
+        dman = manager_for(
+            manager, tmp_path, [OBSFeedDaemon], initial, registry=obs_registry
+        )
         dman.uns.obs_fps, dman.uns.obs_height = 30, 720
         daemon = OBSFeedDaemon(dman)
 
@@ -121,7 +127,7 @@ def test_obsfeed_invalid_video_config_preserves_state_and_worker(monkeypatch, tm
             stop([daemon])
 
 
-def test_audio_and_feed_workers_use_fake_sources(monkeypatch, tmp_path):
+def test_audio_and_feed_workers_use_fake_sources(monkeypatch, tmp_path, obs_registry):
 
     class Claim:
         seq = 1
@@ -143,11 +149,12 @@ def test_audio_and_feed_workers_use_fake_sources(monkeypatch, tmp_path):
             tmp_path,
             [AudioDaemon, OBSFeedDaemon],
             {"obsfeed": {"enabled": "always"}},
+            registry=obs_registry,
         )
         dman.uns.audio_listeners = 1
         dman.uns.audio_writes = 0
         dman.uns.video_writes = 0
-        dman.ring = Source()
+        dman.resources["cycapture.video"] = Source()
 
         class AudioSink:
             def write(self, data, timestamp):
@@ -181,7 +188,7 @@ def test_audio_and_feed_workers_use_fake_sources(monkeypatch, tmp_path):
 
         read_fd, write_fd = os.pipe()
         os.write(write_fd, bytes(1920))
-        dman.audio_ring = AudioSink()
+        dman.resources["cycapture.audio"] = AudioSink()
         monkeypatch.setattr("cycapture.audio.find_audio_device", lambda env: "fake")
         monkeypatch.setattr("cycapture.audio.subprocess.Popen", FakeProcess)
         monkeypatch.setattr("cynthia_obs.feed.Feed", FakeFeed)
