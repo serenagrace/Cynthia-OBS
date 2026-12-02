@@ -36,3 +36,115 @@ def test_obs_video_setting_applies_before_persistence_and_preparation():
         assert client.config.get("obs_height") == 720
 
     asyncio.run(run())
+
+
+def command_interaction(client):
+    """A fake interaction whose followup sends are collected in `sent`."""
+    sent = []
+
+    async def defer(**kwargs):
+        pass
+
+    async def send(content=None, **kwargs):
+        sent.append(kwargs.get("embed") or content)
+
+    return sent, SimpleNamespace(
+        client=client,
+        response=SimpleNamespace(defer=defer),
+        followup=SimpleNamespace(send=send),
+    )
+
+
+def test_obs_show_embeds_the_screenshot_with_output_state():
+    import asyncio
+
+    from cynthia_obs.applications import obs_show
+
+    status = {
+        "streaming": True,
+        "stream_seconds": 3723,
+        "recording": False,
+        "record_seconds": 0,
+    }
+    calls = []
+
+    async def request(peer, operation, **arguments):
+        calls.append((peer, operation, arguments))
+        return {"screenshot": b"png", "status": status}[operation]
+
+    client = SimpleNamespace(
+        dman=SimpleNamespace(
+            uns=SimpleNamespace(obs_height=1080, obs_fps=60), request=request
+        ),
+        config={},
+    )
+    files = []
+    sent, inter = command_interaction(client)
+
+    async def send(content=None, **kwargs):
+        sent.append(kwargs.get("embed") or content)
+        files.append(kwargs.get("file"))
+
+    inter.followup.send = send
+    asyncio.run(obs_show.callback(inter))
+
+    embed = sent[0]
+    assert embed.image.url == "attachment://obs.png"
+    assert files[0].filename == "obs.png"
+    assert {f.name: f.value for f in embed.fields} == {
+        "Video mode": "1080p60",
+        "Streaming": "🔴 1:02:03",
+        "Recording": "No",
+    }
+    assert [operation for _, operation, _ in calls] == ["screenshot", "status"]
+
+
+def test_obs_video_command_updates_shared_snapshot_through_service():
+    import asyncio
+
+    from cynthia_obs.applications import change_obs_video
+
+    uns = SimpleNamespace(obs_active=False, obs_height=1080, obs_fps=60)
+
+    class Config(dict):
+        def set(self, key, value):
+            self[key] = value
+
+    config = Config(obs_height=1080, obs_fps=60)
+    calls = []
+
+    async def request(peer, operation, **arguments):
+        if peer == "OBSFeedDaemon":
+            assert operation == "settings"
+            assert arguments == {"obs_height": 720}
+            uns.obs_height = arguments["obs_height"]
+            calls.append(operation)
+            return {}
+        assert peer == "OBSDaemon"
+        assert operation == "prepare"
+        assert uns.obs_height == 720
+        assert arguments == {"height": 720, "fps": 60}
+        calls.append(operation)
+        uns.obs_height = arguments["height"]
+        uns.obs_fps = arguments["fps"]
+        return 2
+
+    sent = []
+
+    async def send(content, **kwargs):
+        sent.append(content)
+
+    interaction = SimpleNamespace(
+        client=SimpleNamespace(
+            dman=SimpleNamespace(uns=uns, request=request), config=config
+        ),
+        response=SimpleNamespace(defer=lambda **kwargs: asyncio.sleep(0)),
+        followup=SimpleNamespace(send=send),
+    )
+
+    asyncio.run(change_obs_video(interaction, "obs_height", 720))
+
+    assert calls == ["settings", "prepare"]
+    assert uns.obs_height == 720
+    assert config["obs_height"] == 720
+    assert "Applied to OBS." in sent[0]
