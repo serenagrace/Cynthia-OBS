@@ -38,14 +38,12 @@ sudo pacman -S xorg-server
 Install Cynthia with Python 3.11 and configure both plugins in `plugins.toml`:
 
 ```toml
-[[plugins]]
-name = "cycapture"
-repository = "https://github.com/serenagrace/cycapture.git"
-
-[[plugins]]
-name = "cynthia-obs"
-repository = "https://github.com/serenagrace/cynthia-obs.git"
+plugins = ["serenagrace/cycapture", "serenagrace/cynthia-obs"]
 ```
+
+Shorthand requires Cynthia 2.0.3 or later. Merge entries into your existing
+`plugins` array. Older hosts require explicitly named `[[plugins]]`
+entries with full GitHub URLs.
 
 Install plugins as the non-root owner of the virtual environment and restart
 Cynthia. Existing `obs` and `obsfeed` settings remain in `config.yaml`; OBS
