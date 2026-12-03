@@ -3,8 +3,42 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from cynthia.utils.config import Config
+from host_support import cynthia_host, cynthia_ipc
 
 from cynthia_obs.applications import change_obs_video
+
+
+def test_video_setting_uses_real_host_and_ipc(cynthia_host, cynthia_ipc):
+    async def run():
+        state = SimpleNamespace(obs_active=False, obs_height=1080, obs_fps=60)
+
+        async def settings(obs_height):
+            state.obs_height = obs_height
+            return {}
+
+        prepare = AsyncMock(return_value={})
+        async with cynthia_host({"obs": {"height": 1080, "fps": 60}}) as bot:
+            async with cynthia_ipc(
+                bot,
+                {
+                    "OBSFeedDaemon": {"settings": settings},
+                    "OBSDaemon": {"prepare": prepare},
+                },
+                state=state,
+            ):
+                interaction = SimpleNamespace(
+                    client=bot,
+                    response=SimpleNamespace(
+                        defer=AsyncMock(), send_message=AsyncMock()
+                    ),
+                    followup=SimpleNamespace(send=AsyncMock()),
+                )
+                await change_obs_video(interaction, "obs_height", 720)
+                assert bot.config.get("obs_height") == 720
+                prepare.assert_awaited_once_with(height=720, fps=60)
+                interaction.followup.send.assert_awaited_once()
+
+    asyncio.run(run())
 
 
 def test_obs_video_setting_applies_before_persistence_and_preparation():
