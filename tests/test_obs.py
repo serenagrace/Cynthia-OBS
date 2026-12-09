@@ -336,6 +336,34 @@ def test_obs_process_stops_only_confirmed_idle_managed_unit():
     daemon._systemctl.assert_called_once_with("stop", "cynthia-obs.service")
 
 
+def test_shutdown_stream_skips_confirmed_closed_obs():
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon()
+    daemon.obs.status.side_effect = OBSError("Cannot connect")
+    daemon._process_state = Mock(return_value={"closed": True})
+    assert asyncio.run(daemon.end_stream()) is False
+    daemon.obs.stop_stream.assert_not_called()
+
+
+@pytest.mark.parametrize("state", [{"closed": False}, None])
+def test_shutdown_stream_reports_unconfirmed_obs(state):
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon()
+    daemon.obs.status.side_effect = OBSError("Cannot connect")
+    daemon._process_state = Mock(
+        side_effect=OBSError("Unknown state") if state is None else None,
+        return_value=state,
+    )
+    with pytest.raises(OBSError, match="Cannot connect"):
+        asyncio.run(daemon.end_stream())
+
+
 def test_obs_process_requires_managed_service_and_local_socket(monkeypatch):
     import asyncio
 

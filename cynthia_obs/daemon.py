@@ -113,7 +113,16 @@ class OBSDaemon(ServiceDaemon):
         return await self._output(self._end_stream)
 
     def _end_stream(self):
-        if not self.obs.status()["streaming"]:
+        try:
+            status = self.obs.status()
+        except OBSError:
+            try:
+                if self._process_state() == {"closed": True}:
+                    return False
+            except OBSError:
+                pass
+            raise
+        if not status["streaming"]:
             return False
         self.obs.stop_stream()
         return True
