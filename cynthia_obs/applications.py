@@ -126,6 +126,20 @@ async def obs_record(interaction: discord.Interaction):
     )
 
 
+@obs.command(name="process", description="Start or close the managed OBS process.")
+async def obs_process(interaction: discord.Interaction, running: bool):
+    """Control the systemd-managed OBS process."""
+    await interaction.response.defer(thinking=True, ephemeral=True)
+    try:
+        result = await obs_request(interaction, "set_process", running=running)
+    except IPCError as error:
+        await interaction.followup.send(f"OBS was not changed: {error}", ephemeral=True)
+        return
+    await interaction.followup.send(
+        "OBS is running." if result["running"] else "OBS is closed.", ephemeral=True
+    )
+
+
 @obs.command(name="stop", description="Stop recording in OBS.")
 async def obs_stop(interaction: discord.Interaction):
     """Stop the OBS recording."""

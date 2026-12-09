@@ -67,6 +67,10 @@ Back up existing units and OBS profiles. Review `deploy/cynthia-obs.service`,
 set its `User=`, `WorkingDirectory=`, and `ExecStart=` for your host, then
 install it under `/etc/systemd/system/` and run `systemctl daemon-reload`.
 Coordinate any restart with the operator; do not run two OBS supervisors.
+After installing the service and granting the bot noninteractive permission to
+start and stop it, `/obs process` can close or start OBS. Closing is refused
+while OBS is streaming or recording, or when its output state is unavailable.
+Do not run an unmanaged OBS instance alongside the service.
 Import `deploy/obs/Cynthia.json` into OBS if you want the sample scene.
 The launcher tries the installed NVIDIA Xorg configuration, then falls back to
 Xvfb. It requires the corresponding host tools and headless-display permissions.

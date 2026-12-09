@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -28,6 +30,7 @@ STOP_TIMEOUT_SECONDS = 60
 DEFAULT_NO_SIGNAL_STOP_MINUTES = 10
 OUTPUT_WORKER_TIMEOUT_SECONDS = 30
 SHUTDOWN_TIMEOUT_SECONDS = 5
+OBS_UNIT = "cynthia-obs.service"
 
 
 class OBSDaemon(ServiceDaemon):
@@ -37,7 +40,7 @@ class OBSDaemon(ServiceDaemon):
     AUTO_RESTART = True
     MONITOR_HEARTBEAT = True
     REQUIRES = ()
-    OPTIONAL_PEERS = ("OBSFeedDaemon",)
+    OPTIONAL_PEERS = ("OBSFeedDaemon", "LibrarianDaemon")
 
     async def initialize(self):
         """Create the child-owned OBS client, output gate, and overlay worker."""
@@ -79,6 +82,8 @@ class OBSDaemon(ServiceDaemon):
             "play_audio": self.play_audio,
             "apply_layout": self.apply_layout,
             "prepare": self.prepare,
+            "process_state": self.process_state,
+            "set_process": self.set_process,
         }
         return {
             name: self._report_errors(handler) for name, handler in operations.items()
@@ -118,6 +123,111 @@ class OBSDaemon(ServiceDaemon):
 
     async def stop_record(self):
         return await self._output(self.obs.stop_record)
+
+    @staticmethod
+    def _systemctl(*arguments):
+        try:
+            result = subprocess.run(
+                ["systemctl", "--no-ask-password", *arguments],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise OBSError("OBS service control failed or timed out.") from error
+        if result.returncode:
+            raise OBSError("OBS service control failed; check systemd permissions.")
+        return result.stdout.strip()
+
+    def _unit_state(self):
+        output = self._systemctl(
+            "show", "-p", "LoadState", "-p", "ActiveState", OBS_UNIT
+        )
+        fields = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+        if fields.get("LoadState") != "loaded" or fields.get("ActiveState") not in {
+            "active",
+            "inactive",
+        }:
+            raise OBSError("The OBS systemd service is unavailable or changing state.")
+        return fields["ActiveState"]
+
+    def _process_state(self):
+        state = self._unit_state()
+        if state == "active":
+            return {"closed": False}
+        if self.obs.host not in ("127.0.0.1", "::1", "localhost"):
+            raise OBSError("Cannot confirm that a remote OBS instance is closed.")
+        try:
+            with socket.create_connection((self.obs.host, self.obs.port), timeout=2):
+                return {"closed": False}
+        except ConnectionRefusedError:
+            try:
+                processes = subprocess.run(
+                    ["pgrep", "-x", "obs|obs-studio"],
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise OBSError("OBS process state could not be confirmed.") from error
+            if processes.returncode == 0:
+                return {"closed": False}
+            if processes.returncode != 1:
+                raise OBSError("OBS process state could not be confirmed.")
+            return {"closed": True}
+        except OSError as error:
+            raise OBSError("OBS process state could not be confirmed.") from error
+
+    async def process_state(self):
+        return await asyncio.to_thread(self._process_state)
+
+    def _set_process(self, running):
+        state = self._unit_state()
+        if state == "inactive":
+            if not self._process_state()["closed"]:
+                raise OBSError("OBS is running outside the managed service.")
+            if not running:
+                return {"running": False}
+            self._systemctl("start", OBS_UNIT)
+            if self._unit_state() != "active":
+                raise OBSError("OBS service startup was not confirmed.")
+            return {"running": True}
+        if running:
+            return {"running": True}
+        status = self.obs.status()
+        if (
+            type(status.get("streaming")) is not bool
+            or type(status.get("recording")) is not bool
+        ):
+            raise OBSError("OBS output state could not be confirmed.")
+        if status["streaming"] or status["recording"]:
+            raise OBSError("Stop streaming and recording before closing OBS.")
+        self._systemctl("stop", OBS_UNIT)
+        if self._unit_state() != "inactive":
+            raise OBSError("OBS service shutdown was not confirmed.")
+        return {"running": False}
+
+    async def set_process(self, running):
+        if type(running) is not bool:
+            raise ValueError("Running must be a boolean.")
+
+        async def prepare():
+            if (
+                running
+                and "LibrarianDaemon" in getattr(self.context, "_endpoints", {})
+                and await asyncio.to_thread(self._unit_state) == "inactive"
+            ):
+                try:
+                    result = await self.context.request(
+                        "LibrarianDaemon", "prepare_gpu_workload", timeout=15
+                    )
+                except IPCError as error:
+                    raise OBSError("Cannot prepare GPU resources for OBS.") from error
+                if result != {"prepared": True}:
+                    raise OBSError("GPU resource preparation was not confirmed.")
+
+        return await self._output(self._set_process, running, before=prepare)
 
     async def set_video(self, height, fps):
         """Synchronize the feed and OBS video settings under the output gate."""

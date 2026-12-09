@@ -303,6 +303,119 @@ def obs_daemon(config=None, uns=None):
     return daemon
 
 
+@pytest.mark.parametrize(
+    "status",
+    [
+        {"streaming": True, "recording": False},
+        {"streaming": False, "recording": True},
+        {"streaming": None, "recording": False},
+    ],
+)
+def test_obs_process_refuses_unsafe_shutdown(status):
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon()
+    daemon._unit_state = Mock(return_value="active")
+    daemon._systemctl = Mock()
+    daemon.obs.status.return_value = status
+    with pytest.raises(OBSError):
+        asyncio.run(daemon.set_process(False))
+    daemon._systemctl.assert_not_called()
+
+
+def test_obs_process_stops_only_confirmed_idle_managed_unit():
+    import asyncio
+
+    daemon = obs_daemon()
+    daemon._unit_state = Mock(side_effect=["active", "inactive"])
+    daemon._systemctl = Mock()
+    daemon.obs.status.return_value = {"streaming": False, "recording": False}
+    assert asyncio.run(daemon.set_process(False)) == {"running": False}
+    daemon._systemctl.assert_called_once_with("stop", "cynthia-obs.service")
+
+
+def test_obs_process_requires_managed_service_and_local_socket(monkeypatch):
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon()
+    daemon.obs.host, daemon.obs.port = "127.0.0.1", 4455
+    daemon._unit_state = Mock(side_effect=["inactive", "inactive", "active"])
+    daemon._systemctl = Mock()
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.socket.create_connection",
+        Mock(side_effect=ConnectionRefusedError()),
+    )
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.subprocess.run", Mock(return_value=Mock(returncode=1))
+    )
+    assert asyncio.run(daemon.set_process(True)) == {"running": True}
+    daemon._systemctl.assert_called_once_with("start", "cynthia-obs.service")
+
+    daemon._unit_state = Mock(return_value="inactive")
+    daemon.obs.host = "remote.example"
+    with pytest.raises(OBSError, match="remote"):
+        asyncio.run(daemon.process_state())
+
+
+@pytest.mark.parametrize("returncode", [0, 2])
+def test_obs_refused_socket_does_not_hide_unmanaged_or_unknown_process(
+    monkeypatch, returncode
+):
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon()
+    daemon.obs.host, daemon.obs.port = "127.0.0.1", 4455
+    daemon._unit_state = Mock(return_value="inactive")
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.socket.create_connection",
+        Mock(side_effect=ConnectionRefusedError()),
+    )
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.subprocess.run",
+        Mock(return_value=Mock(returncode=returncode)),
+    )
+    if returncode == 0:
+        assert asyncio.run(daemon.process_state()) == {"closed": False}
+    else:
+        with pytest.raises(OBSError, match="could not be confirmed"):
+            asyncio.run(daemon.process_state())
+
+
+def test_obs_start_prepares_archive_gpu_before_starting_service(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    events = []
+    daemon = obs_daemon()
+    daemon.obs.host, daemon.obs.port = "127.0.0.1", 4455
+    daemon.context._endpoints = {"LibrarianDaemon": "archive"}
+
+    async def request(*args, **kwargs):
+        events.append("prepare")
+        return {"prepared": True}
+
+    daemon.context.request = AsyncMock(side_effect=request)
+    daemon._unit_state = Mock(
+        side_effect=["inactive", "inactive", "inactive", "active"]
+    )
+    daemon._systemctl = Mock(side_effect=lambda *args: events.append("start"))
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.socket.create_connection",
+        Mock(side_effect=ConnectionRefusedError()),
+    )
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.subprocess.run", Mock(return_value=Mock(returncode=1))
+    )
+    assert asyncio.run(daemon.set_process(True)) == {"running": True}
+    assert events == ["prepare", "start"]
+
+
 def test_obs_video_commands_sync_feed_without_writing_snapshots():
     import asyncio
     from unittest.mock import AsyncMock
