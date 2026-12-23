@@ -58,6 +58,36 @@ def test_obs_control_reports_websocket_error_during_connect(monkeypatch):
         OBSControl().status()
 
 
+@pytest.mark.parametrize(
+    ("status", "closed", "expected"),
+    [
+        ({"streaming": False, "recording": False}, False, False),
+        ({"streaming": False, "recording": True}, False, True),
+        ({"streaming": True, "recording": False}, False, True),
+        ({"streaming": True}, True, True),
+        (None, True, False),
+        (None, False, None),
+    ],
+)
+def test_obs_process_guard_checks_output_without_twitch(status, closed, expected):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from cynthia_obs.daemon import OBSProcessPolicy
+
+    async def request(name, operation, **kwargs):
+        if operation == "status":
+            if status is None:
+                raise RuntimeError("unavailable")
+            return status
+        return {"closed": closed}
+
+    policy = OBSProcessPolicy(
+        SimpleNamespace(request=AsyncMock(side_effect=request)), "OBS"
+    )
+    assert asyncio.run(policy.process_stream_guard()) is expected
+
+
 @pytest.mark.parametrize("active", [False, True])
 def test_obs_poll_waits_for_stable_connection_before_preparing(monkeypatch, active):
     import asyncio
@@ -303,6 +333,233 @@ def obs_daemon(config=None, uns=None):
     return daemon
 
 
+def test_obs_policy_tracks_persisted_stop_intent_and_failed_resume():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from cynthia_obs.daemon import OBSProcessPolicy
+
+    async def run():
+        state = SimpleNamespace(stopped={"obs"})
+        shared = SimpleNamespace()
+        request = AsyncMock(side_effect=RuntimeError("unavailable"))
+        manager = SimpleNamespace(process_state=state, uns=shared, request=request)
+        policy = OBSProcessPolicy(manager, "OBSDaemon")
+        policy.initialize()
+        assert shared.obs_process_suspended
+        with pytest.raises(RuntimeError, match="unavailable"):
+            await policy.process_start()
+        assert shared.obs_process_suspended
+        request.side_effect = None
+        request.return_value = {"running": True}
+        await policy.process_start()
+        assert shared.obs_process_suspended
+        await policy.process_started()
+        assert not shared.obs_process_suspended
+        request.side_effect = RuntimeError("unavailable")
+        with pytest.raises(RuntimeError, match="unavailable"):
+            await policy.process_stop()
+        assert shared.obs_process_suspended
+
+    asyncio.run(run())
+
+
+def test_obs_policy_and_host_commit_output_guard_together(tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    process_control = pytest.importorskip("cynthia.daemons.process_control")
+    process_state = pytest.importorskip("cynthia.daemons.process_state")
+    from cynthia_obs.daemon import OBSProcessPolicy
+
+    async def run():
+        class Capture:
+            PROCESS_TARGET = "capture"
+
+            async def process_status(self):
+                return {"running": True}
+
+            async def process_stream_guard(self):
+                return False
+
+        state = process_state.ProcessState(tmp_path / "process-state.json")
+        state.stopped.add("obs")
+        state.save()
+        shared = SimpleNamespace()
+        manager = SimpleNamespace(
+            process_state=state,
+            uns=shared,
+            request=AsyncMock(return_value={"running": True}),
+        )
+        policy = OBSProcessPolicy(manager, "OBSDaemon")
+        policy.initialize()
+        manager.manager_policies = {"obs": policy, "capture": Capture()}
+        controller = process_control.ProcessControl(manager)
+        assert shared.obs_process_suspended
+        await controller.start("obs")
+        assert not process_state.ProcessState(state.path).stopped
+        assert not shared.obs_process_suspended
+
+    asyncio.run(run())
+
+
+def test_stopping_already_closed_obs_sets_output_guard(tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    process_control = pytest.importorskip("cynthia.daemons.process_control")
+    process_state = pytest.importorskip("cynthia.daemons.process_state")
+    from cynthia_obs.daemon import OBSProcessPolicy
+
+    async def run():
+        class Guard:
+            async def process_stream_guard(self):
+                return False
+
+        async def request(peer, operation, **arguments):
+            if operation == "process_state":
+                return {"closed": True}
+            if operation == "hold_output_starts":
+                return {"held": True}
+            if operation == "release_output_starts":
+                return {"released": True}
+            return {"running": False}
+
+        state = process_state.ProcessState(tmp_path / "process-state.json")
+        shared = SimpleNamespace()
+        manager = SimpleNamespace(
+            process_state=state, uns=shared, request=AsyncMock(side_effect=request)
+        )
+        policy = OBSProcessPolicy(manager, "OBSDaemon")
+        policy.initialize()
+        manager.manager_policies = {"obs": policy, "guard": Guard()}
+        await process_control.ProcessControl(manager).stop("obs")
+        assert shared.obs_process_suspended
+        assert process_state.ProcessState(state.path).stopped == {"obs"}
+        manager.request.assert_any_await(
+            "OBSDaemon", "set_process", running=False, timeout=60
+        )
+
+    asyncio.run(run())
+
+
+def test_obs_process_change_guard_serializes_inflight_output_and_stop():
+    import asyncio
+    import threading
+
+    from cynthia_obs.control import OBSError
+
+    async def run():
+        daemon = obs_daemon()
+        started = threading.Event()
+        finish = threading.Event()
+
+        def start():
+            started.set()
+            assert finish.wait(5)
+
+        daemon.obs.start_stream.side_effect = start
+        output = asyncio.create_task(daemon.start_stream())
+        assert await asyncio.to_thread(started.wait, 2)
+        token = "a" * 32
+        holding = asyncio.create_task(daemon.hold_output_starts(token))
+        await asyncio.sleep(0)
+        assert not holding.done()
+        finish.set()
+        await output
+        assert await holding == {"held": True}
+        with pytest.raises(OBSError, match="process change"):
+            await daemon.start_record()
+        await daemon.release_output_starts("b" * 32)
+        with pytest.raises(OBSError, match="process change"):
+            await daemon.start_record()
+        await daemon.release_output_starts(token)
+        await daemon.start_record()
+        daemon.obs.start_record.assert_called_once()
+
+    asyncio.run(run())
+
+
+def test_host_stop_blocks_managed_obs_output_until_complete(tmp_path):
+    import asyncio
+
+    process_control = pytest.importorskip("cynthia.daemons.process_control")
+    process_state = pytest.importorskip("cynthia.daemons.process_state")
+    from cynthia.utils.ipc import Client, DaemonOperationError, Server
+
+    from cynthia_obs.daemon import OBSProcessPolicy
+
+    async def run():
+        daemon = obs_daemon()
+        daemon.obs.status.return_value = {"streaming": False, "recording": False}
+        entered, finish = asyncio.Event(), asyncio.Event()
+        endpoint = str(tmp_path / "obs.sock")
+        server = Server(endpoint, daemon.operations)
+        client = Client({"OBSDaemon": endpoint})
+
+        class Work:
+            PROCESS_TARGET = "work"
+
+            async def process_status(self):
+                return {"running": True}
+
+            async def process_stream_guard(self):
+                return False
+
+            async def process_stop(self):
+                entered.set()
+                await finish.wait()
+
+        manager = SimpleNamespace(
+            process_state=process_state.ProcessState(tmp_path / "state.json"),
+            request=client.request,
+            uns=SimpleNamespace(),
+        )
+        manager.manager_policies = {
+            "obs": OBSProcessPolicy(manager, "OBSDaemon"),
+            "work": Work(),
+        }
+        controller = process_control.ProcessControl(manager)
+        await server.start()
+        try:
+            stop = asyncio.create_task(controller.stop("work"))
+            await asyncio.wait_for(entered.wait(), 2)
+            with pytest.raises(DaemonOperationError, match="process change"):
+                await client.request("OBSDaemon", "start_record")
+            finish.set()
+            assert (await stop)["stopped"] == "work"
+            await client.request("OBSDaemon", "start_record")
+            daemon.obs.start_record.assert_called_once()
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("operation", ["start_stream", "start_record"])
+def test_obs_refuses_output_start_while_intentionally_suspended(operation):
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon(uns=SimpleNamespace(obs_process_suspended=True))
+    with pytest.raises(OBSError, match="Start obs"):
+        asyncio.run(getattr(daemon, operation)())
+    getattr(daemon.obs, operation).assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["start_stream", "start_record"])
+def test_obs_refuses_output_start_while_capture_suspended(operation):
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon(uns=SimpleNamespace(capture_suspended=True))
+    with pytest.raises(OBSError, match="Start capture"):
+        asyncio.run(getattr(daemon, operation)())
+    getattr(daemon.obs, operation).assert_not_called()
+
+
 @pytest.mark.parametrize(
     "status",
     [
@@ -336,6 +593,45 @@ def test_obs_process_stops_only_confirmed_idle_managed_unit():
     daemon._systemctl.assert_called_once_with("stop", "cynthia-obs.service")
 
 
+def test_failed_obs_service_is_closed_only_when_no_process_remains(monkeypatch):
+    import asyncio
+
+    from cynthia_obs.control import OBSError
+
+    daemon = obs_daemon()
+    daemon.obs.host, daemon.obs.port = "127.0.0.1", 4455
+    daemon._systemctl = Mock(return_value="LoadState=loaded\nActiveState=failed")
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.socket.create_connection",
+        Mock(side_effect=ConnectionRefusedError()),
+    )
+    processes = Mock(return_value=Mock(returncode=1))
+    monkeypatch.setattr("cynthia_obs.daemon.subprocess.run", processes)
+
+    assert asyncio.run(daemon.set_process(False)) == {"running": False}
+    processes.return_value.returncode = 0
+    with pytest.raises(OBSError, match="outside the managed service"):
+        asyncio.run(daemon.set_process(False))
+
+
+def test_failed_obs_service_still_checks_gpu_before_starting(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    daemon = obs_daemon()
+    daemon.context._endpoints = {"LibrarianDaemon": "archive"}
+    daemon.context.request = AsyncMock(return_value={"prepared": True})
+    daemon._unit_state = Mock(side_effect=["failed", "failed", "active"])
+    daemon._process_state = Mock(return_value={"closed": True})
+    daemon._systemctl = Mock()
+
+    assert asyncio.run(daemon.set_process(True)) == {"running": True}
+    daemon.context.request.assert_awaited_once_with(
+        "LibrarianDaemon", "prepare_gpu_workload", timeout=15
+    )
+    daemon._systemctl.assert_called_once_with("start", "cynthia-obs.service")
+
+
 def test_shutdown_stream_skips_confirmed_closed_obs():
     import asyncio
 
@@ -345,6 +641,54 @@ def test_shutdown_stream_skips_confirmed_closed_obs():
     daemon.obs.status.side_effect = OBSError("Cannot connect")
     daemon._process_state = Mock(return_value={"closed": True})
     assert asyncio.run(daemon.end_stream()) is False
+    daemon.obs.stop_stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("unit_state", "process_returncode", "closed"),
+    [("failed", 1, True), ("failed", 0, False), ("active", 1, False)],
+)
+def test_shutdown_hook_checks_failed_obs_service_over_ipc(
+    tmp_path, monkeypatch, unit_state, process_returncode, closed
+):
+    import asyncio
+
+    from cynthia.utils.ipc import Client, DaemonOperationError, Server
+
+    from cynthia_obs.control import OBSError
+    from cynthia_obs.lifecycle import stop_stream
+
+    daemon = obs_daemon()
+    daemon.obs.host, daemon.obs.port = "127.0.0.1", 4455
+    daemon.obs.status.side_effect = OBSError("Cannot connect")
+    daemon._systemctl = Mock(return_value=f"LoadState=loaded\nActiveState={unit_state}")
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.socket.create_connection",
+        Mock(side_effect=ConnectionRefusedError()),
+    )
+    monkeypatch.setattr(
+        "cynthia_obs.daemon.subprocess.run",
+        Mock(return_value=Mock(returncode=process_returncode)),
+    )
+    endpoint = str(tmp_path / "obs.sock")
+    client = Client({"OBSDaemon": endpoint})
+    manager = SimpleNamespace(
+        loaded_daemons={"OBSDaemon": object()}, request=client.request
+    )
+
+    async def exercise():
+        server = Server(endpoint, daemon.operations)
+        await server.start()
+        try:
+            if closed:
+                await stop_stream(SimpleNamespace(dman=manager))
+            else:
+                with pytest.raises(DaemonOperationError, match="Cannot connect"):
+                    await stop_stream(SimpleNamespace(dman=manager))
+        finally:
+            await server.close()
+
+    asyncio.run(exercise())
     daemon.obs.stop_stream.assert_not_called()
 
 
@@ -596,6 +940,21 @@ def test_obs_daemon_restarts_a_stream_before_twitchs_48_hour_cutoff():
     )
     daemon.context.config["twitch_restart_hours"] = 0
     assert not daemon.restart_due(live)
+
+
+def test_scheduled_stream_restart_respects_stop_intent_during_pause():
+    import asyncio
+
+    shared = SimpleNamespace(obs_process_suspended=False)
+    daemon = obs_daemon(uns=shared)
+    daemon.obs.stop_stream.side_effect = lambda: setattr(
+        shared, "obs_process_suspended", True
+    )
+    daemon.obs.status.return_value = {"streaming": False}
+    asyncio.run(daemon.restart_stream({"stream_seconds": 24 * 3600}))
+    daemon.obs.stop_stream.assert_called_once()
+    daemon.obs.start_stream.assert_not_called()
+    assert "Start obs" in daemon.context.notify.await_args.args[0]
 
 
 def test_obs_daemon_stops_a_stream_after_ten_minutes_without_signal():

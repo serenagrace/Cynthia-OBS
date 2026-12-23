@@ -6,6 +6,8 @@ import socket
 import subprocess
 import threading
 import time
+import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from cycapture.streamcfg import (
@@ -33,12 +35,86 @@ SHUTDOWN_TIMEOUT_SECONDS = 5
 OBS_UNIT = "cynthia-obs.service"
 
 
+class OBSProcessPolicy:
+    PROCESS_TARGET = "obs"
+    PROCESS_REQUIRES = ("capture",)
+    PROCESS_DM_ONLY = True
+    PROCESS_STOP_IF_INACTIVE = True
+
+    def __init__(self, manager, name):
+        self.manager = manager
+        self.name = name
+
+    def initialize(self):
+        state = getattr(self.manager, "process_state", None)
+        self.manager.uns.obs_process_suspended = bool(
+            state is not None and self.PROCESS_TARGET in state.stopped
+        )
+
+    async def process_status(self):
+        result = await self.manager.request(self.name, "process_state", timeout=20)
+        return {"running": not result["closed"]}
+
+    async def process_can_stop(self):
+        await self.manager.request(self.name, "check_process_stop", timeout=40)
+
+    async def process_stream_guard(self):
+        try:
+            status = await self.manager.request(self.name, "status", timeout=10)
+            streaming, recording = status.get("streaming"), status.get("recording")
+            if streaming is True or recording is True:
+                return True
+            if streaming is False and recording is False:
+                return False
+        except Exception:
+            pass
+        try:
+            state = await self.manager.request(self.name, "process_state", timeout=20)
+            if state == {"closed": True}:
+                return False
+        except Exception:
+            pass
+        return None
+
+    @asynccontextmanager
+    async def process_output_hold(self):
+        token = uuid.uuid4().hex
+        try:
+            result = await self.manager.request(
+                self.name, "hold_output_starts", token=token, timeout=40
+            )
+            if result != {"held": True}:
+                raise OBSError("Cannot coordinate OBS output starts.")
+            yield
+        finally:
+            await asyncio.shield(
+                self.manager.request(
+                    self.name, "release_output_starts", token=token, timeout=40
+                )
+            )
+
+    async def process_stop(self):
+        self.manager.uns.obs_process_suspended = True
+        return await self.manager.request(
+            self.name, "set_process", running=False, timeout=60
+        )
+
+    async def process_start(self):
+        return await self.manager.request(
+            self.name, "set_process", running=True, timeout=60
+        )
+
+    async def process_started(self):
+        self.manager.uns.obs_process_suspended = False
+
+
 class OBSDaemon(ServiceDaemon):
     """Control OBS and synchronize its live overlays outside the Discord bot."""
 
     CONFIG_SECTION = "obs"
     AUTO_RESTART = True
     MONITOR_HEARTBEAT = True
+    MANAGER_POLICY = OBSProcessPolicy
     REQUIRES = ()
     OPTIONAL_PEERS = ("OBSFeedDaemon", "LibrarianDaemon")
 
@@ -49,6 +125,7 @@ class OBSDaemon(ServiceDaemon):
         self._output_lock = asyncio.Lock()
         self._output_worker = None
         self._output_stalled = False
+        self._process_change_token = None
         self.overlay = OverlaySync(config)
         self.was_connected = False
         self._prepare_after = None
@@ -83,7 +160,10 @@ class OBSDaemon(ServiceDaemon):
             "apply_layout": self.apply_layout,
             "prepare": self.prepare,
             "process_state": self.process_state,
+            "check_process_stop": self.check_process_stop,
             "set_process": self.set_process,
+            "hold_output_starts": self.hold_output_starts,
+            "release_output_starts": self.release_output_starts,
         }
         return {
             name: self._report_errors(handler) for name, handler in operations.items()
@@ -103,7 +183,7 @@ class OBSDaemon(ServiceDaemon):
         return await asyncio.to_thread(self.obs.status)
 
     async def start_stream(self):
-        await self._output(self.obs.start_stream)
+        await self._output(self._start_output, self.obs.start_stream)
 
     async def stop_stream(self):
         await self._output(self.obs.stop_stream)
@@ -128,7 +208,34 @@ class OBSDaemon(ServiceDaemon):
         return True
 
     async def start_record(self):
-        await self._output(self.obs.start_record)
+        await self._output(self._start_output, self.obs.start_record)
+
+    def _start_output(self, operation):
+        if getattr(self, "_process_change_token", None) is not None:
+            raise OBSError("A process change is in progress; try again shortly.")
+        if getattr(self.context.uns, "obs_process_suspended", False):
+            raise OBSError("Start obs before starting output.")
+        if getattr(self.context.uns, "capture_suspended", False):
+            raise OBSError("Start capture before starting output.")
+        return operation()
+
+    async def hold_output_starts(self, token):
+        if not isinstance(token, str) or len(token) != 32:
+            raise ValueError("Invalid process change token.")
+        async with self._output_lock:
+            current = getattr(self, "_process_change_token", None)
+            if current is not None and current != token:
+                raise OBSError("Another process change is in progress.")
+            self._process_change_token = token
+            return {"held": True}
+
+    async def release_output_starts(self, token):
+        if not isinstance(token, str) or len(token) != 32:
+            raise ValueError("Invalid process change token.")
+        async with self._output_lock:
+            if getattr(self, "_process_change_token", None) == token:
+                self._process_change_token = None
+            return {"released": True}
 
     async def stop_record(self):
         return await self._output(self.obs.stop_record)
@@ -157,6 +264,7 @@ class OBSDaemon(ServiceDaemon):
         if fields.get("LoadState") != "loaded" or fields.get("ActiveState") not in {
             "active",
             "inactive",
+            "failed",
         }:
             raise OBSError("The OBS systemd service is unavailable or changing state.")
         return fields["ActiveState"]
@@ -191,9 +299,27 @@ class OBSDaemon(ServiceDaemon):
     async def process_state(self):
         return await asyncio.to_thread(self._process_state)
 
+    def _check_process_stop(self):
+        state = self._unit_state()
+        if state in {"inactive", "failed"}:
+            if not self._process_state()["closed"]:
+                raise OBSError("OBS is running outside the managed service.")
+            return
+        status = self.obs.status()
+        if (
+            type(status.get("streaming")) is not bool
+            or type(status.get("recording")) is not bool
+        ):
+            raise OBSError("OBS output state could not be confirmed.")
+        if status["streaming"] or status["recording"]:
+            raise OBSError("Stop streaming and recording before closing OBS.")
+
+    async def check_process_stop(self):
+        await self._output(self._check_process_stop)
+
     def _set_process(self, running):
         state = self._unit_state()
-        if state == "inactive":
+        if state in {"inactive", "failed"}:
             if not self._process_state()["closed"]:
                 raise OBSError("OBS is running outside the managed service.")
             if not running:
@@ -225,7 +351,7 @@ class OBSDaemon(ServiceDaemon):
             if (
                 running
                 and "LibrarianDaemon" in getattr(self.context, "_endpoints", {})
-                and await asyncio.to_thread(self._unit_state) == "inactive"
+                and await asyncio.to_thread(self._unit_state) in {"inactive", "failed"}
             ):
                 try:
                     result = await self.context.request(

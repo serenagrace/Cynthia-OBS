@@ -1,6 +1,7 @@
 """Owner commands for OBS video settings, recording, and layout."""
 
 import io
+from contextlib import nullcontext
 from typing import Optional
 
 import discord
@@ -110,33 +111,29 @@ async def obs_record(interaction: discord.Interaction):
     """Prepare OBS's video mode and layout, then start recording."""
     await interaction.response.defer(thinking=True)
     try:
-        status = await obs_request(interaction, "status")
-        if status["recording"]:
-            await interaction.followup.send("OBS is already recording.")
-            return
-        if not status["streaming"]:
-            await obs_request(interaction, "prepare")
-        await obs_request(interaction, "start_record")
-    except IPCError as error:
+        controller = getattr(interaction.client.dman, "process_control", None)
+        if controller is None:
+            guard = nullcontext()
+        else:
+            guarded_start = getattr(controller, "guarded_start", None)
+            if not callable(guarded_start):
+                raise RuntimeError("Process coordination is unavailable.")
+            guard = guarded_start(("obs",))
+        async with guard:
+            status = await obs_request(interaction, "status")
+            if not status["recording"]:
+                if not status["streaming"]:
+                    await obs_request(interaction, "prepare")
+                await obs_request(interaction, "start_record")
+    except (IPCError, RuntimeError) as error:
         await interaction.followup.send(f"❌ {error}")
+        return
+    if status["recording"]:
+        await interaction.followup.send("OBS is already recording.")
         return
     uns = interaction.client.dman.uns
     await interaction.followup.send(
         f"🔴 Recording at {setting(uns, 'obs_height')}p{setting(uns, 'obs_fps')}."
-    )
-
-
-@obs.command(name="process", description="Start or close the managed OBS process.")
-async def obs_process(interaction: discord.Interaction, running: bool):
-    """Control the systemd-managed OBS process."""
-    await interaction.response.defer(thinking=True, ephemeral=True)
-    try:
-        result = await obs_request(interaction, "set_process", running=running)
-    except IPCError as error:
-        await interaction.followup.send(f"OBS was not changed: {error}", ephemeral=True)
-        return
-    await interaction.followup.send(
-        "OBS is running." if result["running"] else "OBS is closed.", ephemeral=True
     )
 
 

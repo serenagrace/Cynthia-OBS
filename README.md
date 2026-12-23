@@ -5,7 +5,7 @@ Requires CyCapture.
 
 ## Getting started
 
-Use Python 3.11 and compatible Cynthia 2.x. Install OBS 28+, FFmpeg, and an OBS
+Use Cynthia 2.3+ and Python 3.11. Install OBS 28+, FFmpeg, and an OBS
 Browser Source plugin for overlays. The capture feed requires an NVIDIA driver
 and FFmpeg's `h264_nvenc`; headless operation also needs Xvfb or NVIDIA Xorg.
 
@@ -22,8 +22,9 @@ Use `/obs` for output/layout controls.
 ## FAQ
 
 **Can Cynthia manage the OBS process?** The optional reviewed service in `deploy/`
-enables `/obs process`. Closing is refused while streaming, recording, or output
-state is unknown. Do not run another OBS instance alongside it.
+lets Cynthia manage OBS. Closing is refused while streaming, recording, or output
+state is unknown. Do not run another OBS instance alongside it or start output
+from an external client during a process change.
 
 **Is Rowan automatic?** No. Review and install matching bot, OBS, Rowan, and
 failed-Rowan units as one supervision scheme. Preserve local profiles and

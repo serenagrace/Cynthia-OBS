@@ -37,11 +37,35 @@ def obs_running(proc=Path("/proc")):
     return False
 
 
+class OBSFeedPolicy:
+    PROCESS_TARGET = "obsfeed"
+    PROCESS_REQUIRES = ("capture",)
+    PROCESS_STOP_WITH = ("obs",)
+    PROCESS_HIDDEN = True
+
+    def __init__(self, manager, name):
+        self.manager = manager
+        self.name = name
+
+    async def process_status(self):
+        result = await self.manager.request(self.name, "workload_status", timeout=5)
+        return {"running": result["running"]}
+
+    async def process_stop(self):
+        return await self.manager.request(self.name, "suspend_workload", timeout=15)
+
+    async def process_start(self):
+        return await self.manager.request(self.name, "resume_workload", timeout=15)
+
+
 class OBSFeedDaemon(Daemon):
     """Encode the live frame ring to UDP while OBS is open."""
 
     IPC_SERVICE = True
     WORKER_IPC = True
+    SUSPENDABLE_WORKER = True
+    WORKLOAD_NAME = "obsfeed"
+    MANAGER_POLICY = OBSFeedPolicy
     CONFIG_SECTION = "obsfeed"
     HOT_CONFIG_KEYS = ("fps", "height")
 
