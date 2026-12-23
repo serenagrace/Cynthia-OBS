@@ -10,6 +10,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       CYNTHIA_RELEASE_TAG: ${{ vars.CYNTHIA_RELEASE_TAG }}
+      CYNTHIA_CANDIDATE_CORE_SHA: ${{ vars.CYNTHIA_CANDIDATE_CORE_SHA }}
+      CI_PLUGIN_REF: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -21,10 +23,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg libdbus-1-dev libglib2.0-dev pkg-config
       - name: Install published Cynthia and plugins
         run: |
-          test -n "$CYNTHIA_RELEASE_TAG" || { echo "Set CYNTHIA_RELEASE_TAG to the Cynthia release used at publication."; exit 1; }
-          gh release view "$CYNTHIA_RELEASE_TAG" --repo serenagrace/cynthia >/dev/null
-          python -m pip install "cynthia @ git+https://github.com/serenagrace/cynthia.git@$CYNTHIA_RELEASE_TAG"
-          python -m pip install "cycapture @ git+https://github.com/serenagrace/cycapture.git@master"
+          if [[ "$CI_PLUGIN_REF" == candidate/* ]]; then
+            [[ "$CYNTHIA_CANDIDATE_CORE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Set CYNTHIA_CANDIDATE_CORE_SHA to a full commit SHA."; exit 1; }
+            python -m pip install "cynthia @ git+https://github.com/serenagrace/cynthia.git@$CYNTHIA_CANDIDATE_CORE_SHA"
+            plugin_ref="$CI_PLUGIN_REF"
+          else
+            test -n "$CYNTHIA_RELEASE_TAG" || { echo "Set CYNTHIA_RELEASE_TAG to the Cynthia release used at publication."; exit 1; }
+            gh release view "$CYNTHIA_RELEASE_TAG" --repo serenagrace/cynthia >/dev/null
+            python -m pip install "cynthia @ git+https://github.com/serenagrace/cynthia.git@$CYNTHIA_RELEASE_TAG"
+            plugin_ref=master
+          fi
+          python -m pip install "cycapture @ git+https://github.com/serenagrace/cycapture.git@$plugin_ref"
           python -m pip install -e ".[dev]"
           python -m pip check
       - name: Check formatting
